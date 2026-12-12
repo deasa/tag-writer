@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Tag body: rounded rectangle with a pointed left end and a hole. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M44,38 L74,38 Q80,38 80,44 L80,64 Q80,70 74,70 L44,70 L30,54 Z M42,51 A3,3 0 1,0 42,57 A3,3 0 1,0 42,51 Z" />
+
+    <!-- Three wireless waves on the tag face. -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1A73E8"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M54,49 A7,7 0 0,1 54,59" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1A73E8"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M60,45 A12,12 0 0,1 60,63" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1A73E8"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M66,41 A17,17 0 0,1 66,67" />
+</vector>
