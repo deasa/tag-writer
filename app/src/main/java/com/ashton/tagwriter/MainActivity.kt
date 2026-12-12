@@ -102,8 +102,24 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         resumed = true
         if (nfc != null) registerNfcStateReceiver()
         updateReaderMode()
+        // Belt and braces: a request made this early can be dropped while the window is still
+        // coming up (seen on a Pixel 10 after a share), so ask again once things have settled.
+        window.decorView.postDelayed({ if (resumed) updateReaderMode() }, 400)
+        window.decorView.postDelayed({ if (resumed) updateReaderMode() }, 1200)
         // NFC may have been switched on in Settings while we were away.
         if (mode == Mode.ARMED) render()
+    }
+
+    /**
+     * Enabling reader mode from onResume alone is unreliable: on a freshly created activity the
+     * NFC service can still consider us "not in foreground" and silently drop the request, so the
+     * system handles the tag (opening its existing link) instead of us writing it. Asking again
+     * once we're the top resumed activity, and again on window focus, closes that gap.
+     * enableReaderMode is idempotent, so the repeats are harmless.
+     */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity) updateReaderMode()
     }
 
     override fun onPause() {
@@ -214,6 +230,8 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // Re-request reader mode now that we certainly own the screen; see onTopResumedActivityChanged.
+        if (hasFocus) updateReaderMode()
         if (!hasFocus || mode != Mode.IDLE) return
         val text = clipboardText()
         val r = LinkCheck.check(text) as? LinkCheck.Result.Good ?: return
