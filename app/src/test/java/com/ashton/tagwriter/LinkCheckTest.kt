@@ -1,68 +1,60 @@
 package com.ashton.tagwriter
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinkCheckTest {
 
+    private fun link(text: String) = LinkCheck.check(text) as LinkCheck.Result.Link
+
     @Test
-    fun shareLinkIsGood() {
-        val r = LinkCheck.check("https://photos.app.goo.gl/AbC123xyz")
-        assertTrue(r is LinkCheck.Result.Good)
-        assertEquals("https://photos.app.goo.gl/AbC123xyz", (r as LinkCheck.Result.Good).url)
+    fun shareLinkIsAccepted() {
+        val r = link("https://photos.app.goo.gl/AbC123xyz")
+        assertEquals("https://photos.app.goo.gl/AbC123xyz", r.url)
+        assertFalse(r.ownerOnly)
     }
 
     @Test
     fun linkInsideMessageTextIsExtracted() {
-        val r = LinkCheck.check("Here's the Iceland album! https://photos.app.goo.gl/Qq9 love, Mom")
-        assertEquals("https://photos.app.goo.gl/Qq9", (r as LinkCheck.Result.Good).url)
+        assertEquals(
+            "https://photos.app.goo.gl/Qq9",
+            link("Here's the Iceland album! https://photos.app.goo.gl/Qq9 love, Mom").url
+        )
     }
 
     @Test
     fun trailingPunctuationIsTrimmed() {
-        assertEquals(
-            "https://photos.app.goo.gl/Qq9",
-            LinkCheck.extractUrl("Album: https://photos.app.goo.gl/Qq9.")
-        )
-        assertEquals(
-            "https://photos.app.goo.gl/Qq9",
-            LinkCheck.extractUrl("(https://photos.app.goo.gl/Qq9)")
-        )
+        assertEquals("https://photos.app.goo.gl/Qq9", LinkCheck.extractUrl("Album: https://photos.app.goo.gl/Qq9."))
+        assertEquals("https://photos.app.goo.gl/Qq9", LinkCheck.extractUrl("(https://photos.app.goo.gl/Qq9)"))
     }
 
     @Test
-    fun sharedAlbumUrlIsGood() {
-        assertTrue(LinkCheck.check("https://photos.google.com/share/AF1Qip?key=abc") is LinkCheck.Result.Good)
-        assertTrue(LinkCheck.check("https://photos.google.com/u/1/share/AF1Qip?key=abc") is LinkCheck.Result.Good)
+    fun anyLinkIsAccepted() {
+        assertFalse(link("https://example.com/page").ownerOnly)
+        assertFalse(link("https://docs.google.com/document/d/abc/edit").ownerOnly)
+        assertFalse(link("https://www.youtube.com/watch?v=abc").ownerOnly)
+        assertFalse(link("http://plain-http.example.org").ownerOnly)
     }
 
     @Test
-    fun ownerOnlyPhotosUrlsArePrivate() {
-        assertTrue(LinkCheck.check("https://photos.google.com/album/AF1Qip") is LinkCheck.Result.Private)
-        assertTrue(LinkCheck.check("https://photos.google.com/u/0/album/AF1Qip") is LinkCheck.Result.Private)
-        assertTrue(LinkCheck.check("https://photos.google.com/photo/AF1Qip") is LinkCheck.Result.Private)
+    fun sharedAlbumUrlIsNotOwnerOnly() {
+        assertFalse(link("https://photos.google.com/share/AF1Qip?key=abc").ownerOnly)
+        assertFalse(link("https://photos.google.com/u/1/share/AF1Qip?key=abc").ownerOnly)
     }
 
     @Test
-    fun hostMatchingIsCaseInsensitive() {
-        assertTrue(LinkCheck.check("HTTPS://Photos.App.Goo.Gl/AbC") is LinkCheck.Result.Good)
+    fun ownerOnlyPhotosUrlsAreFlagged() {
+        assertTrue(link("https://photos.google.com/album/AF1Qip").ownerOnly)
+        assertTrue(link("https://photos.google.com/u/0/album/AF1Qip").ownerOnly)
+        assertTrue(link("HTTPS://Photos.Google.com/photo/AF1Qip").ownerOnly)
     }
 
     @Test
-    fun lookalikeHostIsNotTrusted() {
-        assertTrue(LinkCheck.check("https://photos.app.goo.gl.evil.com/x") is LinkCheck.Result.Unknown)
-    }
-
-    @Test
-    fun docsLinkIsGood() {
-        assertTrue(LinkCheck.check("https://docs.google.com/document/d/abc/edit") is LinkCheck.Result.Good)
-    }
-
-    @Test
-    fun otherLinkIsUnknown() {
-        assertTrue(LinkCheck.check("https://example.com/page") is LinkCheck.Result.Unknown)
+    fun lookalikeHostIsNotFlagged() {
+        assertFalse(link("https://photos.google.com.example.com/album/x").ownerOnly)
     }
 
     @Test

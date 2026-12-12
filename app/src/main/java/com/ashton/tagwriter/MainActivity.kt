@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
-    private enum class Mode { IDLE, WARN_UNKNOWN, ARMED, DONE }
+    private enum class Mode { IDLE, ARMED, DONE }
 
     // Read from the NFC binder thread in onTagDiscovered, written on the UI thread.
     @Volatile private var mode = Mode.IDLE
@@ -71,7 +71,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
         if (savedInstanceState != null) {
             url = savedInstanceState.getString(STATE_URL)
-            mode = Mode.valueOf(savedInstanceState.getString(STATE_MODE, Mode.IDLE.name))
+            mode = runCatching { Mode.valueOf(savedInstanceState.getString(STATE_MODE, "")) }.getOrDefault(Mode.IDLE)
             render()
         } else {
             handleIntent(intent)
@@ -168,42 +168,26 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     private fun accept(text: String?) {
         when (val r = LinkCheck.check(text)) {
-            is LinkCheck.Result.Good -> {
+            is LinkCheck.Result.Link -> {
                 url = r.url
                 mode = Mode.ARMED
                 render()
                 lookUpTitle(r.url)
             }
-            is LinkCheck.Result.Unknown -> {
-                url = r.url
-                mode = Mode.WARN_UNKNOWN
-                render()
-            }
-            is LinkCheck.Result.Private -> {
-                url = null
-                mode = Mode.IDLE
-                render()
-                showStatus(
-                    Tone.ERROR,
-                    "This link only works for you",
-                    "That's a private Google Photos link, so nobody else could open it from the tag.\n\n" +
-                        "In Google Photos, open the album → Share → Create link, then share that link here."
-                )
-            }
             LinkCheck.Result.NoLink -> {
                 url = null
                 mode = Mode.IDLE
                 render()
-                showStatus(Tone.ERROR, "No link found", "Copy or share a Google Photos link first, then try again.")
+                showStatus(Tone.ERROR, "No link found", "Copy or share a link first, then try again.")
             }
         }
         updateReaderMode()
     }
 
-    /** Pre-fill an empty label with the album's title. Never overwrites what the user typed. */
+    /** Pre-fill an empty label with the page's title. Never overwrites what the user typed. */
     private fun lookUpTitle(link: String) {
         if (labelInput.text.isNotBlank()) return
-        labelInput.hint = "Looking up album name…"
+        labelInput.hint = "Looking up the page's name…"
         Thread {
             val title = TitleLookup.fetch(link)
             runOnUiThread {
@@ -225,7 +209,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     /**
      * Google Messages has no Share option for links (only "Copy URL"), so when the app comes to
-     * the front idle with a fresh Google Photos link on the clipboard, get ready to write it.
+     * the front idle with a fresh link on the clipboard, get ready to write it.
      * Android only allows clipboard reads once the window has focus, hence this hook.
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -234,7 +218,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         if (hasFocus) updateReaderMode()
         if (!hasFocus || mode != Mode.IDLE) return
         val text = clipboardText()
-        val r = LinkCheck.check(text) as? LinkCheck.Result.Good ?: return
+        val r = LinkCheck.check(text) as? LinkCheck.Result.Link ?: return
         if (r.url == autoOfferedUrl || r.url == log.entries().firstOrNull()?.url) return
         autoOfferedUrl = r.url
         labelInput.setText("")
@@ -322,22 +306,16 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             }
 
             mode == Mode.ARMED -> {
-                showStatus(Tone.READY, "Hold a tag to the back of the phone", "It writes as soon as the tag touches.")
-                primaryButton.visibility = View.GONE
-                setSecondary("Cancel") { reset() }
-            }
-
-            mode == Mode.WARN_UNKNOWN -> {
+                val ownerOnly = (LinkCheck.check(url) as? LinkCheck.Result.Link)?.ownerOnly == true
                 showStatus(
-                    Tone.NEUTRAL,
-                    "This isn't a Google Photos link",
-                    "Make sure it opens for other people, not just you."
+                    Tone.READY,
+                    "Hold a tag to the back of the phone",
+                    "It writes as soon as the tag touches." + if (ownerOnly) {
+                        "\n\nHeads up: this looks like your own view of a Google Photos album, which " +
+                            "others can't open. For a link anyone can use, open the album → Share → Create link."
+                    } else ""
                 )
-                setPrimary("Write it anyway") {
-                    mode = Mode.ARMED
-                    updateReaderMode()
-                    render()
-                }
+                primaryButton.visibility = View.GONE
                 setSecondary("Cancel") { reset() }
             }
 
@@ -360,7 +338,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 showStatus(
                     Tone.NEUTRAL,
                     "Share a link to Tag Writer",
-                    "In Messages or Google Photos, tap Share → Tag Writer.\nOr copy a link and tap below."
+                    "In any app, tap Share → Tag Writer.\nOr copy a link and tap below."
                 )
                 setPrimary("Use copied link") { pasteFromClipboard() }
             }
@@ -408,19 +386,24 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         val entries = log.entries()
         logList.removeAllViews()
         logEmpty.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.logHint).visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
         val fmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
         val pad = (12 * resources.displayMetrics.density).toInt()
         entries.forEach { e ->
             val row = TextView(this).apply {
+                val ripple = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                setBackgroundResource(ripple.resourceId)
                 text = "${e.label.ifBlank { "(no label)" }}  ·  ${fmt.format(Date(e.writtenAt))}\n${e.url}"
                 textSize = 14f
                 setTextColor(Color.parseColor("#3C4043"))
                 setPadding(0, pad, 0, pad)
-                // Tap an old entry to write a replacement tag with the same link.
+                // Tap an old entry to write the same link onto another tag.
                 setOnClickListener {
                     labelInput.setText(e.label)
                     accept(e.url)
-                    findViewById<View>(R.id.scroll).scrollTo(0, 0)
+                    // Not plain findViewById: inside apply{} that would search this row, not the screen.
+                    this@MainActivity.findViewById<View>(R.id.scroll).scrollTo(0, 0)
                 }
             }
             logList.addView(row)

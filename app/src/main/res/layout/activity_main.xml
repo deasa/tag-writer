@@ -119,6 +119,16 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/logHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Tap one to write it onto another tag."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/logEmpty"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

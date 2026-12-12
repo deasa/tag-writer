@@ -1,7 +1,7 @@
 # Tag Writer
 
-A small personal Android app for writing a link (usually a Google Photos share link) onto an NFC sticker.
-Anyone who taps the sticker with a phone then opens the album.
+A small personal Android app for writing any web link onto an NFC sticker (usually a Google Photos
+share link). Anyone who taps the sticker with a phone then opens the link.
 
 You share a link to Tag Writer from the Android share sheet and hold a sticker to the back of the phone.
 The app writes the link, reads it back to check it, and adds it to a log of which tag opens what.
@@ -17,12 +17,13 @@ No AndroidX and no other dependencies: just the plain framework, `minSdk 26`, `t
    NFC antenna, usually around the camera or the middle of the back.
 4. You get a buzz and **✓ Written** once the tag has been written and read back.
    Tap **Write another with this link** to write duplicates.
-5. Tap an old entry under **Tags written** to write a replacement tag with the same link.
+5. Tap an old entry under **Tags written** to write the same link onto another tag.
    **Export log** sends the log as plain text to email, Keep, Drive, etc.
 
 What the app checks:
-- Private `photos.google.com/album/...` URLs only work for the owner, so the app refuses to write them.
-- Links that aren't Google Photos or Docs/Drive get a "make sure others can open this" warning first.
+- Any http(s) link can be written.
+- Private `photos.google.com/album/...` URLs only open for the owner, so the app shows a heads-up,
+  but it still writes them.
 - A brand-new blank (unformatted) tag gets set up on the first touch. Lift it away and touch again to finish and check it.
 
 ## Recommended tags

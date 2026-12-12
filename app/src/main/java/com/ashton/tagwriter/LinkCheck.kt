@@ -1,20 +1,16 @@
 package com.ashton.tagwriter
 
 /**
- * Pulls a URL out of shared text and decides whether it is safe to put on a tag.
+ * Pulls a URL out of shared text. Any http(s) link can go on a tag; we only flag the one
+ * mistake that's easy to make and invisible to the writer: a Google Photos browser URL that
+ * opens for its owner and nobody else.
  * Pure Kotlin (no Android types) so it can be unit tested on the JVM.
  */
 object LinkCheck {
 
     sealed class Result {
-        /** A link anyone can open, e.g. a Google Photos share link. */
-        data class Good(val url: String, val kind: String) : Result()
-
-        /** A real link, but not one we recognise. Writable after a warning. */
-        data class Unknown(val url: String) : Result()
-
-        /** A Google Photos link that only the owner can open. Never write it. */
-        data class Private(val url: String) : Result()
+        /** A link to write. [ownerOnly] means it will likely only open for the person who made it. */
+        data class Link(val url: String, val ownerOnly: Boolean = false) : Result()
 
         /** No http(s) link found at all. */
         object NoLink : Result()
@@ -33,26 +29,11 @@ object LinkCheck {
 
     fun check(sharedText: String?): Result {
         val url = extractUrl(sharedText) ?: return Result.NoLink
-        val lower = url.lowercase()
-        val hostAndPath = lower.substringAfter("://")
+        val hostAndPath = url.lowercase().substringAfter("://")
         val host = hostAndPath.substringBefore('/').substringBefore('?')
         val path = hostAndPath.removePrefix(host)
-
-        return when {
-            host == "photos.app.goo.gl" ->
-                Result.Good(url, "Google Photos share link")
-
-            host == "photos.google.com" && Regex("""^(/u/\d+)?/share/""").containsMatchIn(path) ->
-                Result.Good(url, "Google Photos shared album")
-
-            host == "photos.google.com" ->
-                // /album/..., /photo/..., /u/0/album/... are owner-only browser URLs.
-                Result.Private(url)
-
-            host == "docs.google.com" || host == "drive.google.com" ->
-                Result.Good(url, "Google Docs / Drive link")
-
-            else -> Result.Unknown(url)
-        }
+        // photos.google.com/album/..., /photo/... are the owner's own view; /share/... is public.
+        val ownerOnly = host == "photos.google.com" && !Regex("""^(/u/\d+)?/share/""").containsMatchIn(path)
+        return Result.Link(url, ownerOnly)
     }
 }
