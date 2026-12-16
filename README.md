@@ -20,6 +20,16 @@ No AndroidX and no other dependencies: just the plain framework, `minSdk 26`, `t
 5. Tap an old entry under **Tags written** to write the same link onto another tag.
    **Export log** sends the log as plain text to email, Keep, Drive, etc.
 
+### The memorabilia list
+
+Tag Writer can connect to Mom's memorabilia index (a Google Form, Sheet and Apps Script in her
+account: see [docs/memorabilia-setup.md](docs/memorabilia-setup.md)). Copy or share the index's web
+app link (`https://script.google.com/macros/s/…/exec`) to Tag Writer once. After that:
+
+- **Needs a tag** lists every item without a sticker. Tap one and hold a tag to the phone.
+- Writing a tag ticks the item off in the sheet, whichever way the link got into the app.
+- **Add an item** opens the form. Fill in just a name and a link to put any URL on the list.
+
 What the app checks:
 - Any http(s) link can be written.
 - Private `photos.google.com/album/...` URLs only open for the owner, so the app shows a heads-up,
@@ -68,11 +78,14 @@ This app is signed with `~/.android/debug.keystore` on this Mac, so:
 
 ## Docs
 
-- [`docs/requirements.md`](docs/requirements.md): user stories, requirements and the plan for automating the memorabilia record.
+- [`docs/requirements.md`](docs/requirements.md): user stories, requirements and decisions.
+- [`docs/memorabilia-setup.md`](docs/memorabilia-setup.md): setting up the form, sheet and script in Mom's Google account.
 
 ## Code layout
 
 - `LinkCheck.kt`: pulls the URL out of shared text and flags owner-only Google Photos links (pure Kotlin, unit tested).
 - `TagWriter.kt`: writes one NDEF URI record and reads it back.
 - `TagLog.kt`: the "which tag opens what" log, in SharedPreferences.
+- `MemorabiliaList.kt`: reads the memorabilia index from the Apps Script web app and marks items tagged.
+- `apps-script/`: the Google Apps Script (`Code.gs`, `appsscript.json`) that builds the record. `node apps-script/test.js` checks its logic.
 - `MainActivity.kt`: UI, share intent, NFC reader mode (on whenever the app is in the foreground, so tags never open their old link).

@@ -16,7 +16,7 @@ There are two pieces:
 1. **Tag Writer** (this repo): an Android app Dad uses to write links onto NFC stickers. It is built
    and working.
 2. **The memorabilia record**: the Docs, folders and index in Google Drive that the stickers point
-   to. Today Mom creates these by hand. Section 6 proposes automating it.
+   to, built by a Google Form and an Apps Script in Mom's account (`apps-script/`, section 6).
 
 ## 2. People
 
@@ -47,7 +47,7 @@ There are two pieces:
 
 ## 4. User stories
 
-Status: **Done** is built and tested on Dad's Pixel. **Proposed** is not built yet.
+Status: **Done** is built and tested on Dad's Pixel.
 
 ### Reading tags
 
@@ -74,20 +74,27 @@ Status: **Done** is built and tested on Dad's Pixel. **Proposed** is not built y
 | US-20 | As **Dad**, I can export the log as text, so it survives a reinstall. | Done |
 | US-21 | As **Dad**, a brand-new blank sticker works on the first try. | Done (formats on first touch, then touch again) |
 
-### Building the record (proposed, see section 6)
+### Building the record (see section 6)
+
+**Built** means the code is written and tested off-device, but not yet run in Mom's Google account
+or on Dad's phone.
 
 | ID | Story | Status |
 |---|---|---|
-| US-30 | As **Mom**, I add an item from my iPhone by filling in a short form: name, story, date, photos. | Proposed |
-| US-31 | As **Mom**, each item I add becomes its own Google Doc with my story and photos, laid out the same way every time. | Proposed |
-| US-32 | As **Mom**, all my items are organised in one Memorabilia folder in my Google Drive. | Proposed |
-| US-33 | As **Mom**, I have one index of everything I've kept: item, date, link, and whether it has a tag yet. | Proposed |
-| US-34 | As **Mom**, each item's page is automatically viewable by anyone with the link, so I never have to fiddle with sharing settings. | Proposed |
-| US-35 | As **Mom**, I can paste a Google Photos album link into an item, for items with too many photos to put in a Doc. | Proposed |
-| US-36 | As **Dad**, Tag Writer shows a "Needs a tag" list from Mom's index, so I can tap an item and write its sticker without her sending me links. | Proposed |
-| US-37 | As **Dad**, once I write a sticker, the item is marked as tagged in Mom's index. | Proposed |
+| US-30 | As **Mom**, I add an item from my iPhone by filling in a short form: name, when, story, photos. | Built |
+| US-31 | As **Mom**, each item I add becomes its own Google Doc with my story and photos, laid out the same way every time. | Built |
+| US-32 | As **Mom**, all my items are organised in one Memorabilia folder in my Google Drive, one subfolder per item. | Built |
+| US-33 | As **Mom**, I have one index of everything I've kept: item, when, link, and whether it has a tag yet. | Built |
+| US-34 | As **Mom**, each item's page is automatically viewable by anyone with the link, so I never have to fiddle with sharing settings. | Built |
+| US-35 | As **Mom**, I can paste a Google Photos album link into an item, for items with too many photos to put in a Doc. | Built |
+| US-36 | As **Dad**, Tag Writer shows a "Needs a tag" list from Mom's index, so I can tap an item and write its sticker without her sending me links. | Built |
+| US-37 | As **Dad**, once I write a sticker, the item is marked as tagged in Mom's index. | Built |
+| US-38 | As **Dad**, I can add items through the same form, including just a name and a link, and the sticker opens that link directly. | Built |
+| US-39 | As **Dad**, I can open the form from Tag Writer with an "Add an item" button. | Built |
+| US-40 | As **Mom** or **Dad**, I can type a row straight into the index sheet and Tag Writer picks it up. | Built |
+| US-41 | As **Dad**, I connect Tag Writer to the list once, by copying or sharing a single link. | Built |
 
-## 5. Tag Writer requirements (built)
+## 5. Tag Writer requirements
 
 ### Getting a link in
 - **R-1** Accept links shared from the Android share sheet (`text/plain`). Pull the first http(s)
@@ -115,13 +122,26 @@ Status: **Done** is built and tested on Dad's Pixel. **Proposed** is not built y
 - **R-12** Tapping a log entry gets ready to write that link again, with its label.
 - **R-13** Export the log as plain text through the share sheet.
 
+### Memorabilia list
+- **R-16** A link to an Apps Script web app (`script.google.com/macros/s/…/exec`), shared or on the
+  clipboard, connects Tag Writer to the list instead of being written to a tag. The connection is
+  saved until **Disconnect**.
+- **R-17** While connected, show a **Needs a tag** section listing untagged items (name, when, link).
+  Tapping one gets ready to write its link, with the item name as the label.
+- **R-18** Refresh the list each time the app comes to the front, and on **Refresh**. Show the last
+  copy straight away, and offline.
+- **R-19** After any successful write, from any source, mark every untagged item with that exact
+  link as tagged: in the list straight away, and in the sheet through the web app. If the sheet
+  can't be updated, say so.
+- **R-27** **Add an item** opens the form in the browser.
+
 ### Platform
 - **R-14** Android 8.0 (API 26) and later, requires NFC hardware, no third-party libraries.
 - **R-15** Installed by sideloading. No Play Store, no Google sign-in, no server.
 
-## 6. Proposed: automating the record
+## 6. Automating the record
 
-### Option A: Google sign-in inside Tag Writer (not recommended)
+### Option A: Google sign-in inside Tag Writer (rejected)
 
 Tag Writer signs in to Google and creates folders and Docs with the Drive and Docs APIs.
 
@@ -137,53 +157,59 @@ Tag Writer signs in to Google and creates folders and Docs with the Drive and Do
   consent screen (testing mode cuts off access after 7 days), and a Google library dependency.
   Roughly 1–2 days.
 
-### Option B: Google Form and Apps Script in Mom's account (recommended)
+### Option B: Google Form and Apps Script in Mom's account (built)
 
 All the Google work happens in Mom's own account. Tag Writer stays free of sign-in.
+Code: [`apps-script/`](../apps-script). Setup: [memorabilia-setup.md](memorabilia-setup.md).
 
 ```
-Mom's iPhone                  Mom's Google account                       Dad's Tag Writer
-─────────────                 ────────────────────                       ────────────────
-Google Form  ──submit──▶  Apps Script ──▶ Doc per item (public)
-(name, story,                   │         in Memorabilia folder
- date, photos)                  └──────▶ Index Sheet row ──published CSV──▶ "Needs a tag" list
-                                                                              │
-                                                       sticker on item ◀──write
+Mom's or Dad's phone        Mom's Google account                          Dad's Tag Writer
+────────────────────        ────────────────────                          ────────────────
+Google Form ──submit──▶ Apps Script ──▶ Doc per item (public)
+(name, when, story,           │         in Memorabilia/<item>/
+ photos, link)                └──────▶ Items row ◀──── web app ────▶ "Needs a tag" list
+                                                   (list, mark tagged)         │
+                                                    sticker on item ◀──write───┘
 ```
 
 **Requirements:**
-- **R-20** A Google Form for adding an item: name (required), story, date, optional photo uploads,
-  optional Google Photos album link.
-- **R-21** On each submission, an Apps Script copies a Doc template into the Memorabilia folder
-  (optionally one subfolder per item), fills in the text, and inserts the uploaded photos.
-- **R-22** The script makes each Doc viewable by anyone with the link, or publishes it to the web
-  (see decision D-3).
-- **R-23** The script adds a row to an Index Sheet: item, date, Doc link, album link, tagged
-  (yes/no).
-- **R-24** The Index Sheet is published to the web as CSV. Tag Writer fetches it and shows untagged
-  items in a "Needs a tag" list. Tapping one gets ready to write its link, with the item name as
-  the label.
-- **R-25** After a successful write, the item is marked as tagged. How is decision D-4.
+- **R-20** A Google Form for adding an item: name (required), when, story, link (validated as a
+  URL), and photo uploads (added by hand, since Apps Script can't create upload questions).
+  Mom and Dad both use it.
+- **R-21** On each submission with a story or photos, or with nothing but a name, the script
+  creates a subfolder for the item, copies the Doc template into it, fills in the text, inserts the
+  photos (scaled to the page width) and moves them into the subfolder. A link goes on the page under
+  "More photos and videos".
+- **R-21a** A submission with only a name and a link makes no page: the tag opens the link directly.
+- **R-21b** Photos Docs can't show directly (too large, HEIC) go in as Drive's 1600-pixel preview.
+  If even that fails, a link to the photo goes in instead and the row gets a note.
+- **R-22** The script makes each Doc viewable by anyone with the link. With `PAGE_LINK: 'web'` it
+  also publishes it to the web, and the tag opens the published page.
+- **R-23** The script adds a row to the **Items** tab: Item, When, Tag link, Page, Link added,
+  Tagged (checkbox), Tagged on, Added, Notes, ID. Columns are found by header name, so they can be
+  rearranged or added to. If the page can't be made, the row is still added, with a note.
+- **R-24** A web app (execute as Mom, anyone with the URL) returns every row with a tag link as
+  JSON, plus the form's link. Rows typed by hand get an ID the first time they're read.
+- **R-25** The web app marks an item as tagged by ID: ticks **Tagged** and sets **Tagged on** the
+  first time.
 - **R-26** Everything runs as Mom: no Cloud project, no Google review, no expiring access. Someone
   sets up the Form and approves the script's permissions once in her account.
 
-**Estimate:** about 100 lines of Apps Script, plus half a day of Tag Writer changes.
-
 **Trade-offs:**
-- Form photo uploads require Mom to be signed in to Google. She will be.
-- The published index CSV is public to anyone with its unguessable link. That seems acceptable
-  because the item pages are public anyway.
+- The form needs people to be signed in to Google, because of the photo upload. Mom and Dad will be.
+- Anyone with the web app URL can see item names and tag links. The URL is long and unguessable,
+  and the links are public anyway, since anyone can tap a sticker.
 - Apps Script has daily quotas, far above this use.
 
-## 7. Open decisions
+## 7. Decisions
 
-| ID | Decision | Options | Leaning |
-|---|---|---|---|
-| D-1 | Whose account owns the record? | Mom's, or Dad's shared with her | Mom's |
-| D-2 | What is an item's page? | A Doc on its own, or a Doc plus a pasted Google Photos album link | Doc, with optional album link |
-| D-3 | What does the sticker open? | A Doc anyone with the link can view (opens in Google Docs), or a version published to the web (clean read-only page, no Google screens) | Undecided |
-| D-4 | How does an item get marked as tagged? | Tag Writer's own log only, a small Apps Script web app the phone posts to, or a checkbox Mom or Dad ticks by hand | Undecided |
-| D-5 | Automate the record at all? | Option B, Option A, or keep creating Docs by hand | Option B |
+| ID | Decision | Chosen |
+|---|---|---|
+| D-1 | Whose account owns the record? | **Mom's.** Dad adds items through the form. |
+| D-2 | What is an item's page? | **A Doc**, with an optional link (such as a Google Photos album) on it. |
+| D-3 | What does the sticker open? | **The Doc, viewable by anyone with the link**, for now. Switch `PAGE_LINK` to `'web'` for the published-to-web page once it has been tried. |
+| D-4 | How does an item get marked as tagged? | **The web app.** Tag Writer marks it after a successful write. Ticking the box by hand also works. |
+| D-5 | Automate the record at all? | **Yes, Option B.** |
 
 ## 8. Out of scope
 

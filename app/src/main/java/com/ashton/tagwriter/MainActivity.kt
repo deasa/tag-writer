@@ -4,10 +4,12 @@ import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.os.Build
@@ -50,6 +52,18 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     private lateinit var logList: LinearLayout
     private lateinit var logEmpty: TextView
 
+    // Mom's memorabilia index (apps-script/Code.gs). UI-thread only.
+    private lateinit var listStore: MemorabiliaList.Store
+    private var listSnapshot: MemorabiliaList.Snapshot? = null
+    private var listLoading = false
+    private var listError: String? = null
+    /** Kept until the next manual Refresh, unlike listError which any successful load clears. */
+    private var listNotice: String? = null
+    private lateinit var listSection: LinearLayout
+    private lateinit var listStatus: TextView
+    private lateinit var itemList: LinearLayout
+    private lateinit var addItemButton: Button
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -69,6 +83,16 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         logEmpty = findViewById(R.id.logEmpty)
         findViewById<Button>(R.id.exportButton).setOnClickListener { exportLog() }
 
+        listStore = MemorabiliaList.Store(this)
+        listSnapshot = listStore.cached
+        listSection = findViewById(R.id.listSection)
+        listStatus = findViewById(R.id.listStatus)
+        itemList = findViewById(R.id.itemList)
+        addItemButton = findViewById(R.id.addItemButton)
+        addItemButton.setOnClickListener { openForm() }
+        findViewById<Button>(R.id.refreshButton).setOnClickListener { listNotice = null; refreshList() }
+        findViewById<Button>(R.id.disconnectButton).setOnClickListener { disconnectList() }
+
         if (savedInstanceState != null) {
             url = savedInstanceState.getString(STATE_URL)
             mode = runCatching { Mode.valueOf(savedInstanceState.getString(STATE_MODE, "")) }.getOrDefault(Mode.IDLE)
@@ -77,6 +101,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             handleIntent(intent)
         }
         renderLog()
+        renderList()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -108,6 +133,8 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         window.decorView.postDelayed({ if (resumed) updateReaderMode() }, 1200)
         // NFC may have been switched on in Settings while we were away.
         if (mode == Mode.ARMED) render()
+        // Pick up items added through the form since we last looked.
+        refreshList()
     }
 
     /**
@@ -168,7 +195,9 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     private fun accept(text: String?) {
         when (val r = LinkCheck.check(text)) {
-            is LinkCheck.Result.Link -> {
+            is LinkCheck.Result.Link -> if (MemorabiliaList.isListUrl(r.url)) {
+                connectList(r.url)
+            } else {
                 url = r.url
                 mode = Mode.ARMED
                 render()
@@ -220,6 +249,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         val text = clipboardText()
         val r = LinkCheck.check(text) as? LinkCheck.Result.Link ?: return
         if (r.url == autoOfferedUrl || r.url == log.entries().firstOrNull()?.url) return
+        if (r.url == listStore.url) return // the list link we're already connected to
         autoOfferedUrl = r.url
         labelInput.setText("")
         accept(text)
@@ -266,6 +296,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             when (outcome) {
                 TagWriter.Outcome.Success -> {
                     log.add(TagLog.Entry(label, target, System.currentTimeMillis()))
+                    markListItemsTagged(target)
                     // The tag really was written, even if Cancel was tapped mid-write.
                     url = target
                     mode = Mode.DONE
@@ -338,7 +369,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 showStatus(
                     Tone.NEUTRAL,
                     "Share a link to Tag Writer",
-                    "In any app, tap Share → Tag Writer.\nOr copy a link and tap below."
+                    if (listStore.url != null) {
+                        "Tap an item under Needs a tag.\nOr share or copy any link."
+                    } else {
+                        "In any app, tap Share → Tag Writer.\nOr copy a link and tap below."
+                    }
                 )
                 setPrimary("Use copied link") { pasteFromClipboard() }
             }
@@ -407,6 +442,122 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 }
             }
             logList.addView(row)
+        }
+    }
+
+    // ---- Memorabilia list ------------------------------------------------------------------
+
+    private fun connectList(listUrl: String) {
+        listStore.url = listUrl
+        listSnapshot = null
+        listError = null
+        listNotice = null
+        url = null
+        labelInput.setText("")
+        mode = Mode.IDLE
+        render()
+        showStatus(
+            Tone.SUCCESS,
+            "Connected to the memorabilia list",
+            "Items that need a tag show up below. Tap one, then hold a tag to the phone."
+        )
+        refreshList()
+    }
+
+    private fun disconnectList() {
+        listStore.clear()
+        listSnapshot = null
+        listError = null
+        renderList()
+        if (mode == Mode.IDLE) render()
+    }
+
+    private fun refreshList() {
+        val listUrl = listStore.url ?: return renderList()
+        if (listLoading) return
+        listLoading = true
+        renderList()
+        Thread {
+            val result = runCatching { MemorabiliaList.fetch(listUrl) }
+            runOnUiThread {
+                listLoading = false
+                if (isDestroyed || listStore.url != listUrl) return@runOnUiThread
+                result.onSuccess { (snapshot, json) ->
+                    listSnapshot = snapshot
+                    listError = null
+                    listStore.save(json)
+                }.onFailure {
+                    listError = "Couldn't load the list. Check the internet connection and tap Refresh."
+                }
+                renderList()
+            }
+        }.start()
+    }
+
+    /** After a write, tick off any item in the list with that link, here and in Mom's sheet. */
+    private fun markListItemsTagged(writtenUrl: String) {
+        val listUrl = listStore.url ?: return
+        val done = MemorabiliaList.matching(listSnapshot, writtenUrl).filter { it.id.isNotBlank() }
+        if (done.isEmpty()) return
+        val ids = done.map { it.id }.toSet()
+        listSnapshot = listSnapshot?.let { snap ->
+            snap.copy(items = snap.items.map { if (it.id in ids) it.copy(tagged = true) else it })
+        }
+        renderList()
+        Thread {
+            val allSaved = done.all { MemorabiliaList.markTagged(listUrl, it.id) }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                listNotice = if (allSaved) null else "Written, but couldn't tick it off in the sheet. Tick it there by hand."
+                refreshList()
+            }
+        }.start()
+    }
+
+    private fun renderList() {
+        val connected = listStore.url != null
+        listSection.visibility = if (connected) View.VISIBLE else View.GONE
+        if (!connected) return
+        val snap = listSnapshot
+        val todo = snap?.needsTag.orEmpty()
+        listStatus.text = when {
+            listNotice != null -> listNotice
+            listError != null -> listError
+            snap == null -> "Loading…"
+            todo.isEmpty() -> "Every item has a tag. New items from the form show up here."
+            else -> "${todo.size} to go. Tap one, then hold a tag to the phone." +
+                if (listLoading) "  Refreshing…" else ""
+        }
+        addItemButton.visibility = if (snap?.formUrl != null) View.VISIBLE else View.GONE
+
+        itemList.removeAllViews()
+        val pad = (12 * resources.displayMetrics.density).toInt()
+        todo.forEach { item ->
+            val row = TextView(this).apply {
+                val ripple = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                setBackgroundResource(ripple.resourceId)
+                val title = item.name.ifBlank { "(no name)" } + if (item.whenText.isNotBlank()) "  ·  ${item.whenText}" else ""
+                text = "$title\n${item.link}"
+                textSize = 16f
+                setTextColor(Color.parseColor("#202124"))
+                setPadding(0, pad, 0, pad)
+                setOnClickListener {
+                    labelInput.setText(item.name)
+                    accept(item.link)
+                    this@MainActivity.findViewById<View>(R.id.scroll).scrollTo(0, 0)
+                }
+            }
+            itemList.addView(row)
+        }
+    }
+
+    private fun openForm() {
+        val form = listSnapshot?.formUrl ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(form)))
+        } catch (e: ActivityNotFoundException) {
+            showStatus(Tone.ERROR, "Couldn't open the form", "No browser found to open it.")
         }
     }
 
