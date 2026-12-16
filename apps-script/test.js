@@ -14,9 +14,11 @@ function makeSheet(headers) {
       getValues: () => Array.from({length: nr}, (_, i) => Array.from({length: nc}, (_, j) => (data[r-1+i] || [])[c-1+j] ?? '')),
       getValue: () => (data[r-1] || [])[c-1] ?? '',
       setValue: (v) => { while (data.length < r) data.push([]); data[r-1][c-1] = v; },
+      setValues: (vals) => vals.forEach((row, i) => row.forEach((v, j) => { while (data.length < r + i) data.push([]); data[r-1+i][c-1+j] = v; })),
       insertCheckboxes: () => {},
     }),
-    appendRow: (vals) => { data.splice(sheet.getLastRow(), 0, vals.slice()); },
+    getMaxRows: () => 1000,
+    insertRowsAfter: () => {},
   };
   return sheet;
 }
@@ -24,20 +26,20 @@ const headers = ['Item','When','Tag link','Page','Link added','Tagged','Tagged o
 const sheet = makeSheet(headers);
 let uuid = 0;
 const ctx = {
-  console, JSON, Math, Date, String, Array, Object, RegExp,
-  PropertiesService: { getScriptProperties: () => ({ getProperty: k => ({SHEET_ID:'s', FOLDER_ID:'f', TEMPLATE_ID:'t', FORM_ID:'form'})[k] }) },
+  console: { log: console.log, error() {} }, JSON, Math, Date, String, Array, Object, RegExp,
+  PropertiesService: { getScriptProperties: () => ({ getProperty: k => ({SHEET_ID:'s', FOLDER_ID:'f', TEMPLATE_ID:'t', FORM_ID:'form'})[k], setProperty() {} }) },
   SpreadsheetApp: { openById: () => ({ getSheetByName: () => sheet }) },
   LockService: { getScriptLock: () => ({ waitLock(){}, releaseLock(){} }) },
   Utilities: { getUuid: () => ('id' + (++uuid)).padEnd(8, '_') + '-yyyy', formatDate: () => 'Apr 2025' },
   Session: { getScriptTimeZone: () => 'America/Denver' },
-  FormApp: { ItemType: { FILE_UPLOAD: 'FILE_UPLOAD', TEXT: 'TEXT' }, openById: () => ({ getPublishedUrl: () => 'https://docs.google.com/forms/d/e/x/viewform' }) },
+  FormApp: { ItemType: { FILE_UPLOAD: 'FILE_UPLOAD', TEXT: 'TEXT', PARAGRAPH_TEXT: 'PARAGRAPH_TEXT' }, openById: () => ({ getPublishedUrl: () => 'https://docs.google.com/forms/d/e/x/viewform' }) },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
   DriveApp: {}, DocumentApp: {}, Logger: { log(){} },
 };
 vm.createContext(ctx);
 vm.runInContext(src, ctx);
 
-const resp = (pairs) => ({ getItemResponses: () => pairs.map(([title, value, type]) => ({ getItem: () => ({ getTitle: () => title, getType: () => type || 'TEXT' }), getResponse: () => value })) });
+const resp = (pairs) => ({ getItemResponses: () => pairs.map(([title, value, type], i) => ({ getItem: () => ({ getId: () => 100 + i, getTitle: () => title, getType: () => type || 'TEXT' }), getResponse: () => value })) });
 
 // 1. Dad's link-only entry: no page, tag link is the URL.
 let pageCalls = 0;
@@ -66,14 +68,21 @@ ctx.onItemSubmitted({ response: resp([['What is it?', 'Broken'], ['The story', '
 assert.match(sheet.data[4][8], /boom/);
 assert.strictEqual(sheet.data[4][2], '');
 
+// 4b. Page creation fails on an entry that also has a link: Tag link still stays blank, so Tag
+// Writer doesn't offer a sticker that would skip the story (setup guide: "a note and no tag link").
+ctx.onItemSubmitted({ response: resp([['What is it?', 'Broken too'], ['The story', 'x'], ['Link', 'https://photos.app.goo.gl/y']]) });
+assert.match(sheet.data[5][8], /boom/);
+assert.strictEqual(sheet.data[5][2], '');
+assert.strictEqual(sheet.data[5][4], 'https://photos.app.goo.gl/y');
+
 // 5. A row typed by hand (no ID, ticked as "yes") and readItems_ / doGet.
 sheet.data.push(['Hand typed', new Date(2020, 0, 1), 'https://example.com', '', '', 'yes', '', '', '', '']);
 const out = JSON.parse(ctx.doGet().text);
 assert.strictEqual(out.ok, true);
-assert.strictEqual(out.items.length, 4); // "Broken" has no tag link
+assert.strictEqual(out.items.length, 4); // "Broken" and "Broken too" have no tag link
 const hand = out.items.find(i => i.name === 'Hand typed');
 assert.ok(hand.id && hand.tagged && hand.when === 'Apr 2025');
-assert.strictEqual(sheet.data[5][9], hand.id); // ID written back
+assert.strictEqual(sheet.data[6][9], hand.id); // ID written back
 assert.strictEqual(out.formUrl, 'https://docs.google.com/forms/d/e/x/viewform');
 
 // 6. doPost marks tagged once, keeps the first date.

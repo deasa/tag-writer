@@ -14,6 +14,8 @@ class MemorabiliaListTest {
         assertTrue(MemorabiliaList.isListUrl("https://script.google.com/macros/s/AKfycbx_Ab-12/exec"))
         assertTrue(MemorabiliaList.isListUrl("https://script.google.com/macros/u/1/s/AKfycbx/exec"))
         assertTrue(MemorabiliaList.isListUrl("https://script.google.com/a/example.com/macros/s/AKfycbx/exec"))
+        // The form Workspace accounts use today (review-app #11, acceptance F-6).
+        assertTrue(MemorabiliaList.isListUrl("https://script.google.com/a/macros/example.com/s/AKfycbx/exec"))
         assertTrue(MemorabiliaList.isListUrl("https://script.google.com/macros/s/AKfycbx/exec?x=1"))
     }
 

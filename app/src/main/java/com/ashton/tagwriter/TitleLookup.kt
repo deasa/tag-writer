@@ -61,32 +61,45 @@ object TitleLookup {
         return bytes.toString("UTF-8")
     }
 
-    /** og:title if present, else <title>, with entities decoded and the " - Google Photos" suffix removed. */
+    /** Suffixes Google adds to page titles. */
+    private val GOOGLE_SUFFIX = Regex(""" - Google (Photos|Docs|Sheets|Slides|Drive|Forms)$""")
+    private val OG_TITLE = Regex("""<meta[^>]+property\s*=\s*["']og:title["'][^>]*>""", RegexOption.IGNORE_CASE)
+    // Quote-aware (a ' inside "..." is text), and not data-content= or similar.
+    private val CONTENT = Regex("""(?<![\w-])content\s*=\s*(["'])(.*?)\1""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val TITLE = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    /** og:title if present and not blank, else <title>, with entities decoded and Google's suffix removed. */
     fun extractTitle(html: String): String? {
-        val og = Regex("""<meta[^>]+property=["']og:title["'][^>]*>""", RegexOption.IGNORE_CASE).find(html)?.value
-            ?.let { Regex("""content=["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1) }
-        val raw = og ?: Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .find(html)?.groupValues?.get(1)
+        val og = OG_TITLE.find(html)?.value?.let { CONTENT.find(it)?.groupValues?.get(2) }
+            ?.takeIf { decodeEntities(it).isNotBlank() }
+        val raw = og ?: TITLE.find(html)?.groupValues?.get(1)
         val title = decodeEntities(raw ?: return null)
             .replace(Regex("""\s+"""), " ")
-            .removeSuffix(" - Google Photos")
             .trim()
-        return title.takeUnless { it.isEmpty() || it.equals("Google Photos", ignoreCase = true) }
+            .replace(GOOGLE_SUFFIX, "")
+            .trim()
+        return title.takeUnless { it.isEmpty() || Regex("""Google (Photos|Docs|Sheets|Slides|Drive|Forms)""", RegexOption.IGNORE_CASE).matches(it) }
     }
 
-    fun decodeEntities(s: String): String =
-        Regex("""&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|#39|nbsp);""").replace(s) { m ->
-            val e = m.groupValues[1]
-            when {
-                e == "amp" -> "&"
-                e == "lt" -> "<"
-                e == "gt" -> ">"
-                e == "quot" -> "\""
-                e == "apos" -> "'"
-                e == "nbsp" -> " "
-                e.startsWith("#x") -> e.substring(2).toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: m.value
-                e.startsWith("#") -> e.substring(1).toIntOrNull()?.let { String(Character.toChars(it)) } ?: m.value
-                else -> m.value
-            }
+    private val NAMED = mapOf(
+        "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ",
+        "rsquo" to "\u2019", "lsquo" to "\u2018", "rdquo" to "\u201D", "ldquo" to "\u201C",
+        "ndash" to "\u2013", "mdash" to "\u2014", "hellip" to "\u2026", "middot" to "\u00B7",
+        "bull" to "\u2022", "laquo" to "\u00AB", "raquo" to "\u00BB", "copy" to "\u00A9",
+        "reg" to "\u00AE", "trade" to "\u2122", "eacute" to "\u00E9", "egrave" to "\u00E8",
+        "aacute" to "\u00E1", "uuml" to "\u00FC", "ouml" to "\u00F6", "auml" to "\u00E4",
+    )
+    private val ENTITY = Regex("""&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);""")
+
+    fun decodeEntities(s: String): String = ENTITY.replace(s) { m ->
+        val e = m.groupValues[1]
+        val code = when {
+            e.startsWith("#x") || e.startsWith("#X") -> e.substring(2).toIntOrNull(16)
+            e.startsWith("#") -> e.substring(1).toIntOrNull()
+            else -> return@replace NAMED[e] ?: m.value
         }
+        // Invalid code points (too big, surrogates, NUL) are left as they were, never thrown on.
+        if (code == null || code == 0 || !Character.isValidCodePoint(code) || code in 0xD800..0xDFFF) m.value
+        else String(Character.toChars(code))
+    }
 }

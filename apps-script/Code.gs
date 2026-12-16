@@ -18,8 +18,12 @@ const CONFIG = {
   //   'doc' - the Google Doc, viewable by anyone with the link.
   //   'web' - the Doc's published-to-web page: read-only, no Google sign-in prompts or app banners.
   PAGE_LINK: 'doc',
-  // Photo width on the page, in points. A page is about 468 points wide between the margins.
-  PHOTO_WIDTH: 450,
+  // Photo width on the page, in pixels (Docs sizes images at 96 pixels per inch). A US Letter page
+  // with 1-inch margins is 624 pixels wide between the margins, so 600 fills the width.
+  PHOTO_WIDTH: 600,
+  // Photos bigger than this, or not JPEG/PNG/GIF (e.g. iPhone HEIC), go in as Drive's preview
+  // instead of the original. Downloading big originals risks the 6-minute script time limit.
+  MAX_DIRECT_PHOTO_BYTES: 3 * 1024 * 1024,
 };
 
 /** Columns of the Items tab, found by header name, so columns can be moved or added freely. */
@@ -36,6 +40,14 @@ const COL = {
   ID: 'ID',
 };
 const HEADERS = Object.values(COL);
+
+/** The form's questions as setup() creates them, so answers can be matched by question id. */
+const QUESTIONS = {
+  name: 'What is it?',
+  when: 'When is it from?',
+  story: 'The story',
+  link: 'Link',
+};
 
 // ---- Setup ---------------------------------------------------------------------------------
 
@@ -61,6 +73,23 @@ function setup() {
 
   const form = reuseOrCreate_(props, 'FORM_ID', (id) => FormApp.openById(id), () => createForm_(folder, ss));
 
+  // A reused form may still send its responses to a sheet that was trashed and recreated.
+  try {
+    if (form.getDestinationId() !== ss.getId()) form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+  } catch (e) {
+    form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+  }
+  // Google Forms now has a Publish step. Make sure the form takes responses.
+  if (typeof form.setPublished === 'function') {
+    try {
+      form.setPublished(true);
+    } catch (e) {
+      // Older forms are published already and don't need this.
+    }
+  }
+  rememberQuestions_(props, form);
+  props.setProperty('FORM_URL', form.getPublishedUrl());
+
   // One submit trigger, never duplicates.
   ScriptApp.getProjectTriggers()
     .filter((t) => t.getHandlerFunction() === 'onItemSubmitted')
@@ -68,13 +97,14 @@ function setup() {
   ScriptApp.newTrigger('onItemSubmitted').forForm(form).onFormSubmit().create();
 
   // Keep Items as the first tab (the form adds a "Form Responses" tab).
+  SpreadsheetApp.flush();
   ss.setActiveSheet(ss.getSheetByName('Items'));
   ss.moveActiveSheet(1);
 
   const hasPhotos = form.getItems(FormApp.ItemType.FILE_UPLOAD).length > 0;
   Logger.log(
     [
-      'Setup done.',
+      'Setup done. Copy these links into your browser to open them.',
       'Form (add items):  ' + form.getPublishedUrl(),
       'Edit the form:     ' + form.getEditUrl(),
       'Index sheet:       ' + ss.getUrl(),
@@ -117,16 +147,20 @@ function setUpItemsTab_(ss) {
     sheet = blank ? blank.setName('Items') : ss.insertSheet('Items', 0);
   }
   const present = sheet.getLastColumn() > 0 ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0] : [];
-  const missing = HEADERS.filter((h) => present.indexOf(h) < 0);
+  const presentNames = present.map(normHeader_);
+  const missing = HEADERS.filter((h) => presentNames.indexOf(normHeader_(h)) < 0);
   if (missing.length) sheet.getRange(1, present.length + 1, 1, missing.length).setValues([missing]);
 
   const cols = headerMap_(sheet);
   sheet.getRange(1, 1, 1, sheet.getLastColumn()).setFontWeight('bold');
   sheet.setFrozenRows(1);
-  // Checkbox rule on empty cells: they show as unticked but don't count as content for appendRow.
-  sheet
-    .getRange(2, cols[COL.TAGGED] + 1, sheet.getMaxRows() - 1, 1)
-    .setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+  // Checkboxes for rows typed by hand. New rows are placed by nextRow_, which ignores this column,
+  // so a checkbox ticked and unticked far down the sheet doesn't push new items down to it.
+  if (sheet.getMaxRows() > 1) {
+    sheet
+      .getRange(2, cols[COL.TAGGED] + 1, sheet.getMaxRows() - 1, 1)
+      .setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+  }
   sheet.setColumnWidth(cols[COL.ITEM] + 1, 220);
   sheet.setColumnWidth(cols[COL.TAG_LINK] + 1, 260);
 }
@@ -158,12 +192,12 @@ function createForm_(folder, ss) {
     .setConfirmationMessage('Saved. It will show up in Tag Writer, ready for a sticker.')
     .setAllowResponseEdits(false);
 
-  form.addTextItem().setTitle('What is it?').setHelpText('For example: Cozumel shell, Iceland ornament').setRequired(true);
-  form.addTextItem().setTitle('When is it from?').setHelpText('Whatever you remember: "April 2025", "Summer 1987"');
-  form.addParagraphTextItem().setTitle('The story').setHelpText('Where it came from, who was there, why you kept it.');
+  form.addTextItem().setTitle(QUESTIONS.name).setHelpText('For example: Cozumel shell, Iceland ornament').setRequired(true);
+  form.addTextItem().setTitle(QUESTIONS.when).setHelpText('Whatever you remember: "April 2025", "Summer 1987"');
+  form.addParagraphTextItem().setTitle(QUESTIONS.story).setHelpText('Where it came from, who was there, why you kept it.');
   form
     .addTextItem()
-    .setTitle('Link')
+    .setTitle(QUESTIONS.link)
     .setHelpText(
       'Optional: a Google Photos album, a video, any web page. ' +
         'With no story or photos, the sticker opens this link directly. Otherwise the link goes on the page.'
@@ -177,6 +211,29 @@ function createForm_(folder, ss) {
   return form;
 }
 
+/**
+ * Stores the ids of the form's own questions, so answers still land in the right place after
+ * a question is reworded. Questions are recognised by their original titles.
+ */
+function rememberQuestions_(props, form) {
+  const known = formQuestionIds_(props);
+  form.getItems().forEach((item) => {
+    const title = String(item.getTitle()).trim();
+    Object.keys(QUESTIONS).forEach((field) => {
+      if (!known[field] && title === QUESTIONS[field]) known[field] = String(item.getId());
+    });
+  });
+  props.setProperty('FORM_ITEMS', JSON.stringify(known));
+}
+
+function formQuestionIds_(props) {
+  try {
+    return JSON.parse(props.getProperty('FORM_ITEMS') || '{}') || {};
+  } catch (e) {
+    return {};
+  }
+}
+
 // ---- New items -----------------------------------------------------------------------------
 
 /** Form submit trigger, installed by setup(). */
@@ -184,9 +241,28 @@ function onItemSubmitted(e) {
   addItem_(readAnswers_(e.response));
 }
 
-/** Matches questions by keyword, so their wording can be edited in the form. */
+/** Keyword fallback, most specific first, so "Link to the story" is a link, not a story. */
+const KEYWORDS = [
+  ['link', ['link', 'url']],
+  ['story', ['story']],
+  ['when', ['when']],
+  ['name', ['what is it', 'name']],
+];
+
+/**
+ * Matches answers to the form's own questions by id first, then by keyword, so questions can be
+ * reworded in the form. A field is never overwritten once set. A long answer to a question the
+ * script doesn't recognise is added to the story, so nothing Mom typed is lost.
+ */
 function readAnswers_(response) {
   const a = { name: '', when: '', story: '', link: '', photoIds: [] };
+  const ids = formQuestionIds_(PropertiesService.getScriptProperties());
+  const fieldById = {};
+  Object.keys(ids).forEach((field) => {
+    fieldById[String(ids[field])] = field;
+  });
+
+  const answers = [];
   response.getItemResponses().forEach((r) => {
     const item = r.getItem();
     const value = r.getResponse();
@@ -194,13 +270,39 @@ function readAnswers_(response) {
       a.photoIds = a.photoIds.concat(value || []);
       return;
     }
-    const text = String(value == null ? '' : value).trim();
-    const title = item.getTitle().toLowerCase();
-    if (title.indexOf('what is it') >= 0 || title.indexOf('name') >= 0) a.name = text;
-    else if (title.indexOf('when') >= 0) a.when = text;
-    else if (title.indexOf('story') >= 0) a.story = text;
-    else if (title.indexOf('link') >= 0) a.link = text;
+    answers.push({
+      id: String(item.getId()),
+      title: String(item.getTitle()),
+      type: item.getType(),
+      text: String(value == null ? '' : value).trim(),
+      field: null,
+    });
   });
+
+  const taken = {};
+  answers.forEach((ans) => {
+    const field = fieldById[ans.id];
+    if (field && !taken[field]) {
+      ans.field = field;
+      taken[field] = true;
+    }
+  });
+  answers.forEach((ans) => {
+    if (ans.field) return;
+    const title = ans.title.toLowerCase();
+    const match = KEYWORDS.find(([field, words]) => !taken[field] && words.some((w) => title.indexOf(w) >= 0));
+    if (match) {
+      ans.field = match[0];
+      taken[match[0]] = true;
+    }
+  });
+
+  const extra = [];
+  answers.forEach((ans) => {
+    if (ans.field) a[ans.field] = ans.text;
+    else if (ans.text && ans.type === FormApp.ItemType.PARAGRAPH_TEXT) extra.push(ans.title + ': ' + ans.text);
+  });
+  if (extra.length) a.story = [a.story].concat(extra).filter((s) => s).join('\n\n');
   if (!a.name) a.name = 'Untitled item';
   return a;
 }
@@ -208,6 +310,8 @@ function readAnswers_(response) {
 /**
  * Story or photos (or nothing but a name): make the item its own page, and the tag opens it.
  * Only a link: the tag opens that link directly, no page.
+ * If the page can't be made, Tag link stays blank and Notes says why, so Tag Writer doesn't
+ * offer a sticker for a broken item.
  */
 function addItem_(a) {
   const row = { item: a.name, when: a.when, link: a.link, page: '', tagLink: '', notes: '' };
@@ -216,124 +320,305 @@ function addItem_(a) {
     try {
       row.page = makePage_(a, row);
     } catch (err) {
-      row.notes = 'Could not make the page: ' + err.message;
+      addNote_(row, 'Could not make the page: ' + err.message);
       console.error(err.stack || err);
     }
   }
-  row.tagLink = row.page || a.link;
+  row.tagLink = makePage ? row.page : a.link;
   appendRow_(row);
+}
+
+function addNote_(row, note) {
+  row.notes = row.notes ? row.notes + ' ' + note : note;
 }
 
 function makePage_(a, row) {
   const props = PropertiesService.getScriptProperties();
   const root = DriveApp.getFolderById(props.getProperty('FOLDER_ID'));
   const folder = root.createFolder(a.name);
-  const file = DriveApp.getFileById(props.getProperty('TEMPLATE_ID')).makeCopy(a.name, folder);
-  const doc = DocumentApp.openById(file.getId());
-  const body = doc.getBody();
+  const state = { photosMoved: false };
+  try {
+    const file = DriveApp.getFileById(props.getProperty('TEMPLATE_ID')).makeCopy(a.name, folder);
+    const doc = DocumentApp.openById(file.getId());
+    const body = doc.getBody();
 
-  fillPlaceholder_(body, '{{NAME}}', a.name);
-  fillPlaceholder_(body, '{{WHEN}}', a.when);
-  fillPlaceholder_(body, '{{STORY}}', a.story);
-  const linkAt = fillPlaceholder_(body, '{{LINK}}', a.link);
-  if (linkAt) linkAt.text.setLinkUrl(linkAt.start, linkAt.start + a.link.length - 1, a.link);
-
-  const photosAt = findPlaceholder_(body, '{{PHOTOS}}');
-  if (photosAt) {
-    let index = body.getChildIndex(photosAt.paragraph);
-    a.photoIds.forEach((id) => {
-      if (addPhoto_(body, index, id, folder, row)) index++;
+    const values = { '{{NAME}}': a.name, '{{WHEN}}': a.when, '{{STORY}}': a.story, '{{LINK}}': a.link };
+    [doc.getHeader(), doc.getFooter()].forEach((section) => {
+      if (section) fillPlaceholders_(section, values);
     });
-    removeParagraph_(body, photosAt.paragraph);
+    const photos = fillPlaceholders_(body, Object.assign({ '{{PHOTOS}}': PHOTOS_ANCHOR }, values)).photos;
+
+    if (a.photoIds.length) {
+      // No {{PHOTOS}} in the template: put them at the end rather than leave them out.
+      const container = photos ? photos.paragraph.getParent() : body;
+      let index = photos
+        ? container.getChildIndex(photos.paragraph) + (photos.keep ? 1 : 0)
+        : Math.max(0, body.getNumChildren() - 1);
+      a.photoIds.forEach((id) => {
+        if (addPhoto_(container, index, id, folder, row, state)) index++;
+      });
+    }
+    if (photos && !photos.keep) removeParagraph_(photos.paragraph);
+
+    doc.saveAndClose();
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    if (CONFIG.PAGE_LINK === 'web') {
+      try {
+        return publishToWeb_(file.getId());
+      } catch (err) {
+        addNote_(row, 'Could not publish to the web, so the tag opens the Doc instead: ' + err.message);
+      }
+    }
+    return 'https://docs.google.com/document/d/' + file.getId() + '/edit?usp=sharing';
+  } catch (err) {
+    // Don't leave a half-made folder behind, unless photos were already filed in it.
+    if (!state.photosMoved) {
+      try {
+        folder.setTrashed(true);
+      } catch (e) {
+        // Leave it; the note on the row explains what happened.
+      }
+    }
+    throw err;
+  }
+}
+
+// ---- Placeholders --------------------------------------------------------------------------
+
+/** Marks where photos go: fillPlaceholders_ returns its paragraph instead of filling it. */
+const PHOTOS_ANCHOR = {};
+
+/**
+ * Fills every occurrence of the placeholders in `values` (e.g. {'{{NAME}}': 'Shell'}) inside a
+ * Body, HeaderSection, FooterSection or TableCell.
+ *
+ * All placeholders are found before any is filled, and filled from the end of the document
+ * backwards, so offsets stay valid and text Mom typed that happens to contain "{{LINK}}" is never
+ * filled in later. An empty value removes the placeholder, and its paragraph too if nothing
+ * meaningful is left on it. {{LINK}} becomes a clickable link. A multi-paragraph story on a line
+ * of its own becomes real paragraphs.
+ *
+ * Returns { photos: { paragraph, keep } | null } for PHOTOS_ANCHOR: the first {{PHOTOS}}
+ * paragraph, with its placeholder removed. keep is true when other text is left on it.
+ */
+function fillPlaceholders_(container, values) {
+  // One search for any {{WORD}}, in document order. (findText's regular expressions don't fully
+  // support groups, so the tokens are told apart here rather than in the pattern.)
+  const pattern = '\\{\\{[A-Z]+\\}\\}';
+  const found = [];
+  for (let r = container.findText(pattern); r; r = container.findText(pattern, r)) {
+    const at = placeholderAt_(r);
+    if (at.token in values) found.push(at);
   }
 
-  doc.saveAndClose();
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  if (CONFIG.PAGE_LINK === 'web') {
-    try {
-      return publishToWeb_(file.getId());
-    } catch (err) {
-      row.notes = 'Could not publish to the web, so the tag opens the Doc instead: ' + err.message;
+  let photos = null;
+  const emptied = [];
+  for (let i = found.length - 1; i >= 0; i--) {
+    const at = found[i];
+    const value = values[at.token];
+    if (value === PHOTOS_ANCHOR) {
+      deletePlaceholder_(at);
+      if (photos) emptied.push(photos.paragraph); // only the first {{PHOTOS}} gets the photos
+      photos = { paragraph: at.paragraph };
+    } else if (!value) {
+      deletePlaceholder_(at);
+      emptied.push(at.paragraph);
+    } else {
+      replacePlaceholder_(at, String(value));
     }
   }
-  return 'https://docs.google.com/document/d/' + file.getId() + '/edit?usp=sharing';
+
+  emptied.forEach((p) => {
+    if (p.getParent() && !meaningful_(p.getText())) removeParagraph_(p);
+  });
+  if (photos) photos.keep = meaningful_(photos.paragraph.getText());
+  return { photos };
 }
 
-function findPlaceholder_(body, token) {
-  const found = body.findText(token.replace(/[{}]/g, '\\$&'));
-  if (!found) return null;
-  let paragraph = found.getElement();
-  while (paragraph && paragraph.getType() !== DocumentApp.ElementType.PARAGRAPH &&
-    paragraph.getType() !== DocumentApp.ElementType.LIST_ITEM) {
+function placeholderAt_(range) {
+  const element = range.getElement();
+  const text = element.asText();
+  // findText reports offsets only for a partial match. A placeholder that is a whole Text
+  // element (alone on its line, as in the template) gives -1 for both offsets.
+  const partial = range.isPartial();
+  const start = partial ? range.getStartOffset() : 0;
+  const end = partial ? range.getEndOffsetInclusive() : text.getText().length - 1;
+  let paragraph = element;
+  while (
+    paragraph &&
+    paragraph.getType() !== DocumentApp.ElementType.PARAGRAPH &&
+    paragraph.getType() !== DocumentApp.ElementType.LIST_ITEM
+  ) {
     paragraph = paragraph.getParent();
   }
-  return { text: found.getElement().asText(), start: found.getStartOffset(), end: found.getEndOffsetInclusive(), paragraph };
+  return { token: text.getText().slice(start, end + 1), text, partial, start, end, paragraph };
 }
 
-/** Replaces a placeholder with literal text. An empty value removes the placeholder's paragraph. */
-function fillPlaceholder_(body, token, value) {
-  const at = findPlaceholder_(body, token);
-  if (!at) return null;
-  if (!value) {
-    removeParagraph_(body, at.paragraph);
-    return null;
+function replacePlaceholder_(at, value) {
+  const isLink = at.token === '{{LINK}}';
+  let lines = [value];
+  // A story alone on its line: one Doc paragraph per paragraph Mom typed.
+  if (
+    at.token === '{{STORY}}' &&
+    at.paragraph.getType() === DocumentApp.ElementType.PARAGRAPH &&
+    String(at.paragraph.getText()).trim() === at.token
+  ) {
+    lines = value.split(/\r?\n/).filter((l, i) => i === 0 || l.trim() !== '');
   }
-  at.text.deleteText(at.start, at.end);
-  at.text.insertText(at.start, value);
-  return at;
+  const first = lines[0];
+  let start = at.start;
+  if (!at.partial) {
+    at.text.setText(first);
+    start = 0;
+  } else {
+    // Insert before deleting, so the Text element is never emptied and keeps its style.
+    at.text.insertText(at.start, first);
+    at.text.deleteText(at.start + first.length, at.end + first.length);
+  }
+  if (isLink && first.length) at.text.setLinkUrl(start, start + first.length - 1, first);
+
+  if (lines.length > 1) {
+    const parent = at.paragraph.getParent();
+    let index = parent.getChildIndex(at.paragraph);
+    const attributes = at.paragraph.getAttributes();
+    lines.slice(1).forEach((line) => {
+      parent.insertParagraph(++index, line).setAttributes(attributes);
+    });
+  }
 }
 
-function removeParagraph_(body, paragraph) {
-  // A document's last paragraph can't be removed, only emptied.
-  if (body.getChildIndex(paragraph) === body.getNumChildren() - 1) paragraph.clear();
-  else paragraph.removeFromParent();
+function deletePlaceholder_(at) {
+  if (!at.partial) {
+    at.text.setText('');
+    return;
+  }
+  let start = at.start;
+  const after = at.text.getText().slice(at.end + 1);
+  if (!after.trim()) {
+    // Placeholder at the end of a line: also drop a separator left dangling before it ("Shell — ").
+    const dangling = /[\s,·|—–-]+$/.exec(at.text.getText().slice(0, start));
+    if (dangling) start = dangling.index;
+  }
+  at.text.deleteText(start, at.end);
 }
 
-/** Puts one uploaded photo on the page and files it in the item's folder. */
-function addPhoto_(body, index, fileId, folder, row) {
-  const file = DriveApp.getFileById(fileId);
+/** Text worth keeping: not blank, not only punctuation, and not a label such as "More photos:". */
+function meaningful_(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t || /:$/.test(t)) return false;
+  return /[\p{L}\p{N}]/u.test(t);
+}
+
+/** Removes a paragraph from a Body or a table cell. A container's last paragraph is only emptied. */
+function removeParagraph_(paragraph) {
+  const parent = paragraph.getParent();
+  if (!parent) return;
+  if (parent.getChildIndex(paragraph) === parent.getNumChildren() - 1) {
+    paragraph.clear();
+    return;
+  }
+  try {
+    paragraph.removeFromParent();
+  } catch (e) {
+    paragraph.clear(); // e.g. Docs refuses to remove the paragraph right before a table
+  }
+}
+
+// ---- Photos --------------------------------------------------------------------------------
+
+/**
+ * Puts one uploaded photo on the page and files it in the item's folder. A photo that can't be
+ * added never stops the page: it gets a note instead. Returns true if it added an element.
+ */
+function addPhoto_(container, index, fileId, folder, row, state) {
+  let file;
+  try {
+    file = DriveApp.getFileById(fileId);
+  } catch (err) {
+    addNote_(row, 'A photo could not be found: ' + err.message);
+    return false;
+  }
   try {
     file.moveTo(folder);
+    state.photosMoved = true;
   } catch (err) {
     // Not ours to move (e.g. another person's upload): it stays in the form's upload folder.
   }
-  let image = null;
   try {
-    image = body.insertImage(index, file.getBlob());
-  } catch (err) {
-    // Too big, too many megapixels, or a format Docs can't show (e.g. HEIC): use Drive's preview.
-    try {
-      image = body.insertImage(index, previewBlob_(fileId));
-    } catch (err2) {
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-      body.insertParagraph(index, 'Photo: ' + file.getName()).setLinkUrl(file.getUrl());
-      row.notes = (row.notes ? row.notes + ' ' : '') + 'A photo was linked instead of shown.';
+    let image = null;
+    if (canInsertDirectly_(file)) {
+      try {
+        image = container.insertImage(index, file.getBlob());
+      } catch (err) {
+        // Too many megapixels, or Docs can't show it: fall through to the preview.
+      }
+    }
+    if (!image) {
+      try {
+        image = container.insertImage(index, previewBlob_(fileId));
+      } catch (err) {
+        image = null;
+      }
+    }
+    if (!image) {
+      container.insertParagraph(index, 'Photo: ' + file.getName()).setLinkUrl(file.getUrl());
+      addNote_(row, 'A photo was linked instead of shown.');
+      try {
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (err) {
+        addNote_(row, 'Its sharing could not be changed, so visitors may not be able to open it.');
+      }
       return true;
     }
+    const w = image.getWidth();
+    const h = image.getHeight();
+    if (w > CONFIG.PHOTO_WIDTH) {
+      image.setWidth(CONFIG.PHOTO_WIDTH).setHeight(Math.max(1, Math.round((h * CONFIG.PHOTO_WIDTH) / w)));
+    }
+    image.getParent().asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    return true;
+  } catch (err) {
+    addNote_(row, 'A photo could not be added: ' + err.message);
+    return false;
   }
-  const w = image.getWidth();
-  const h = image.getHeight();
-  if (w > CONFIG.PHOTO_WIDTH) {
-    image.setWidth(CONFIG.PHOTO_WIDTH).setHeight(Math.round((h * CONFIG.PHOTO_WIDTH) / w));
-  }
-  image.getParent().asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
-  return true;
 }
 
-/** A 1600-pixel JPEG of any image Drive can preview. */
+function canInsertDirectly_(file) {
+  const type = String(file.getMimeType()).toLowerCase();
+  return ['image/jpeg', 'image/png', 'image/gif'].indexOf(type) >= 0 && file.getSize() <= CONFIG.MAX_DIRECT_PHOTO_BYTES;
+}
+
+/**
+ * A 1600-pixel JPEG of any image Drive can preview. Drive makes previews a few seconds after an
+ * upload (longer for HEIC), and the form trigger can run sooner, so wait for it a little.
+ */
 function previewBlob_(fileId) {
-  const link = Drive.Files.get(fileId, { fields: 'thumbnailLink' }).thumbnailLink;
+  let link = null;
+  for (let attempt = 0; attempt < 4 && !link; attempt++) {
+    if (attempt) Utilities.sleep(2000);
+    link = Drive.Files.get(fileId, { fields: 'thumbnailLink' }).thumbnailLink;
+  }
   if (!link) throw new Error('No preview yet');
-  const url = link.replace(/=s\d+$/, '=s1600');
+  const url = link.replace(/=s\d+(?=[-?&#]|$)/, '=s1600');
   return UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }).getBlob();
 }
 
-/** Publishes a Doc to the web (and keeps it republishing on edits). */
+/** Publishes a Doc to the web (and keeps it republishing on edits). Returns the published link. */
 function publishToWeb_(fileId) {
-  const revisions = Drive.Revisions.list(fileId, { fields: 'revisions(id)' }).revisions;
+  const list = Drive.Revisions.list(fileId, { fields: 'revisions(id)' });
+  const revisions = (list && list.revisions) || [];
+  if (!revisions.length) throw new Error('Drive has no revision to publish yet.');
   const head = revisions[revisions.length - 1].id;
-  Drive.Revisions.update({ published: true, publishAuto: true, publishedOutsideDomain: true }, fileId, head);
-  return 'https://docs.google.com/document/d/' + fileId + '/pub';
+  const options = { fields: 'published,publishedLink' };
+  let res;
+  try {
+    res = Drive.Revisions.update({ published: true, publishAuto: true, publishedOutsideDomain: true }, fileId, head, options);
+  } catch (err) {
+    // publishedOutsideDomain is a Workspace setting; try again without it.
+    res = Drive.Revisions.update({ published: true, publishAuto: true }, fileId, head, options);
+  }
+  if (!res || !res.published || !res.publishedLink) throw new Error('Drive did not publish it.');
+  return res.publishedLink;
 }
 
 // ---- The Items tab -------------------------------------------------------------------------
@@ -341,15 +626,35 @@ function publishToWeb_(fileId) {
 function itemsSheet_() {
   const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
   if (!id) throw new Error('Run setup() first.');
-  return SpreadsheetApp.openById(id).getSheetByName('Items');
+  const sheet = SpreadsheetApp.openById(id).getSheetByName('Items');
+  if (!sheet) {
+    throw new Error('The Memorabilia index sheet has no tab called "Items". Rename the tab back to Items.');
+  }
+  return sheet;
 }
 
+function normHeader_(h) {
+  return String(h).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Column index by header name. Headers are matched ignoring case and extra spaces, and the
+ * standard ones are keyed by their names in COL (so "tag link" is found as COL.TAG_LINK).
+ */
 function headerMap_(sheet) {
-  const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0];
+  const lastColumn = sheet.getLastColumn();
+  if (lastColumn < 1) return {};
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0];
+  const standard = {};
+  HEADERS.forEach((h) => {
+    standard[normHeader_(h)] = h;
+  });
   const map = {};
   headers.forEach((h, i) => {
-    const name = String(h).trim();
-    if (name && !(name in map)) map[name] = i;
+    const norm = normHeader_(h);
+    if (!norm) return;
+    const name = standard[norm] || String(h).trim();
+    if (!(name in map)) map[name] = i;
   });
   return map;
 }
@@ -358,29 +663,53 @@ function newId_() {
   return Utilities.getUuid().slice(0, 8);
 }
 
+/** Text a person typed, made safe for a cell: "=..." and friends would otherwise be formulas. */
+function cellText_(v) {
+  const s = String(v == null ? '' : v);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
+}
+
+/**
+ * The row after the last one with an Item or a Tag link. getLastRow() isn't used, because a
+ * checkbox ticked and unticked further down counts as content and would leave a gap.
+ */
+function nextRow_(sheet, cols) {
+  const last = sheet.getLastRow();
+  if (last < 2) return 2;
+  const keys = [COL.ITEM, COL.TAG_LINK].filter((name) => name in cols);
+  if (!keys.length) return last + 1;
+  const rows = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (keys.some((name) => String(rows[i][cols[name]]).trim() !== '')) return i + 3;
+  }
+  return 2;
+}
+
 function appendRow_(row) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     const sheet = itemsSheet_();
     const cols = headerMap_(sheet);
-    const values = new Array(sheet.getLastColumn()).fill('');
+    const width = sheet.getLastColumn();
+    const values = new Array(width).fill('');
     const put = (name, v) => {
       if (name in cols) values[cols[name]] = v;
     };
-    put(COL.ITEM, row.item);
-    put(COL.WHEN, row.when);
-    put(COL.TAG_LINK, row.tagLink);
-    put(COL.PAGE, row.page);
-    put(COL.LINK, row.link);
+    put(COL.ITEM, cellText_(row.item));
+    // A leading apostrophe keeps "April 2025" or "5/3" as typed instead of turning it into a date.
+    put(COL.WHEN, row.when ? "'" + row.when : '');
+    put(COL.TAG_LINK, cellText_(row.tagLink));
+    put(COL.PAGE, cellText_(row.page));
+    put(COL.LINK, cellText_(row.link));
     put(COL.TAGGED, false);
     put(COL.ADDED, new Date());
-    put(COL.NOTES, row.notes);
+    put(COL.NOTES, cellText_(row.notes));
     put(COL.ID, newId_());
-    sheet.appendRow(values);
-    if (COL.TAGGED in cols) {
-      sheet.getRange(sheet.getLastRow(), cols[COL.TAGGED] + 1).insertCheckboxes();
-    }
+    const r = nextRow_(sheet, cols);
+    if (r > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), r - sheet.getMaxRows());
+    sheet.getRange(r, 1, 1, width).setValues([values]);
+    if (COL.TAGGED in cols) sheet.getRange(r, cols[COL.TAGGED] + 1).insertCheckboxes();
   } finally {
     lock.releaseLock();
   }
@@ -390,7 +719,24 @@ function isTicked_(v) {
   return v === true || /^(true|yes|y|x|✓|✔)$/i.test(String(v).trim());
 }
 
-/** Every row with a tag link. Rows typed into the sheet by hand get an ID here. */
+/** "www.etsy.com/x" or "youtu.be/abc" typed without https:// becomes a link Tag Writer can write. */
+function withScheme_(link) {
+  if (!link || /^https?:\/\//i.test(link)) return link;
+  if (/\s/.test(link)) return link;
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?([/?#]|$)/i.test(link) ? 'https://' + link : link;
+}
+
+/** A date typed into When: the month and year, plus the day if one was given. */
+function formatWhen_(when) {
+  if (!(when instanceof Date)) return String(when).trim();
+  const tz = Session.getScriptTimeZone();
+  return Utilities.formatDate(when, tz, when.getDate() === 1 ? 'MMM yyyy' : 'd MMM yyyy');
+}
+
+/**
+ * Every row with a tag link. Rows typed into the sheet by hand get an ID here, and so does a row
+ * copied from another one (which copies its ID too), so each item has its own.
+ */
 function readItems_() {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -399,43 +745,60 @@ function readItems_() {
     const cols = headerMap_(sheet);
     const last = sheet.getLastRow();
     if (last < 2) return [];
-    const range = sheet.getRange(2, 1, last - 1, sheet.getLastColumn());
-    const rows = range.getValues();
+    const rows = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
     const get = (r, name) => (name in cols ? r[cols[name]] : '');
+    const hasIds = COL.ID in cols;
+    const idColumn = rows.map((r) => [get(r, COL.ID)]);
+    let idsChanged = false;
+    const seen = {};
     const items = [];
     rows.forEach((r, i) => {
-      const link = String(get(r, COL.TAG_LINK)).trim();
-      if (!link) return;
+      const link = withScheme_(String(get(r, COL.TAG_LINK)).trim());
       let id = String(get(r, COL.ID)).trim();
-      if (!id && COL.ID in cols) {
+      if (link && hasIds && (!id || seen[id])) {
         id = newId_();
-        sheet.getRange(i + 2, cols[COL.ID] + 1).setValue(id);
+        idColumn[i][0] = id;
+        idsChanged = true;
       }
-      const when = get(r, COL.WHEN);
+      if (id) seen[id] = true;
+      if (!link) return;
       items.push({
         id: id,
         name: String(get(r, COL.ITEM)).trim(),
-        when: when instanceof Date ? Utilities.formatDate(when, Session.getScriptTimeZone(), 'MMM yyyy') : String(when).trim(),
+        when: formatWhen_(get(r, COL.WHEN)),
         link: link,
         tagged: isTicked_(get(r, COL.TAGGED)),
       });
     });
+    if (idsChanged) sheet.getRange(2, cols[COL.ID] + 1, rows.length, 1).setValues(idColumn);
     return items;
   } finally {
     lock.releaseLock();
   }
 }
 
-function markTagged_(id) {
+/**
+ * Ticks Tagged for the item with this ID, and sets Tagged on the first time. If several rows
+ * still share the ID (copied rows Tag Writer hasn't read yet), the one with this link wins.
+ */
+function markTagged_(id, link) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     const sheet = itemsSheet_();
     const cols = headerMap_(sheet);
     if (!(COL.ID in cols) || sheet.getLastRow() < 2) return false;
-    const ids = sheet.getRange(2, cols[COL.ID] + 1, sheet.getLastRow() - 1, 1).getValues();
-    const i = ids.findIndex((r) => String(r[0]).trim() === id);
-    if (i < 0) return false;
+    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues();
+    const linkOf = (r) => (COL.TAG_LINK in cols ? withScheme_(String(r[cols[COL.TAG_LINK]]).trim()) : '');
+    const matches = [];
+    rows.forEach((r, i) => {
+      if (String(r[cols[COL.ID]]).trim() === id) matches.push(i);
+    });
+    if (!matches.length) return false;
+    const wanted = String(link || '').trim();
+    let i = wanted ? matches.find((m) => linkOf(rows[m]) === wanted) : undefined;
+    if (i === undefined) i = matches.find((m) => linkOf(rows[m]) !== '');
+    if (i === undefined) i = matches[0];
     const rowNumber = i + 2;
     if (COL.TAGGED in cols) sheet.getRange(rowNumber, cols[COL.TAGGED] + 1).setValue(true);
     if (COL.TAGGED_ON in cols) {
@@ -451,29 +814,52 @@ function markTagged_(id) {
 // ---- Web app for Tag Writer ----------------------------------------------------------------
 // Deployed as: execute as me, anyone can access. The deployment URL is long and unguessable;
 // share it only with Tag Writer. It exposes item names and the (already public) tag links.
+// Both handlers always answer JSON, so Tag Writer can show the actual problem.
 
 function doGet() {
-  const props = PropertiesService.getScriptProperties();
-  let formUrl = '';
   try {
-    formUrl = FormApp.openById(props.getProperty('FORM_ID')).getPublishedUrl();
-  } catch (e) {
-    // No form yet; Tag Writer just hides its "Add an item" button.
+    return json_({ ok: true, items: readItems_(), formUrl: formUrl_() });
+  } catch (err) {
+    console.error(err.stack || err);
+    return json_({ ok: false, error: errorText_(err) });
   }
-  return json_({ ok: true, items: readItems_(), formUrl: formUrl });
 }
 
 function doPost(e) {
-  let req;
   try {
-    req = JSON.parse(e.postData.contents);
+    let req = null;
+    try {
+      req = JSON.parse(e.postData.contents);
+    } catch (err) {
+      return json_({ ok: false, error: 'Bad request' });
+    }
+    if (!req || typeof req !== 'object') return json_({ ok: false, error: 'Bad request' });
+    if (req.action === 'markTagged' && req.id) {
+      return json_({ ok: markTagged_(String(req.id), req.link ? String(req.link) : '') });
+    }
+    return json_({ ok: false, error: 'Unknown action' });
   } catch (err) {
-    return json_({ ok: false, error: 'Bad request' });
+    console.error(err.stack || err);
+    return json_({ ok: false, error: errorText_(err) });
   }
-  if (req.action === 'markTagged' && req.id) {
-    return json_({ ok: markTagged_(String(req.id)) });
+}
+
+/** The form's link, cached: opening the form on every request makes Tag Writer wait. */
+function formUrl_() {
+  const props = PropertiesService.getScriptProperties();
+  const cached = props.getProperty('FORM_URL');
+  if (cached) return cached;
+  try {
+    const url = FormApp.openById(props.getProperty('FORM_ID')).getPublishedUrl();
+    props.setProperty('FORM_URL', url);
+    return url;
+  } catch (e) {
+    return ''; // No form yet; Tag Writer just hides its "Add an item" button.
   }
-  return json_({ ok: false, error: 'Unknown action' });
+}
+
+function errorText_(err) {
+  return String((err && err.message) || err || 'Something went wrong');
 }
 
 function json_(obj) {

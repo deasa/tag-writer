@@ -14,6 +14,9 @@ object TagWriter {
 
     sealed class Outcome {
         object Success : Outcome()
+
+        /** A blank tag was set up (NDEF formatted) and needs a second touch to be written and checked. */
+        data class Formatted(val message: String) : Outcome()
         data class Failure(val message: String) : Outcome()
     }
 
@@ -55,7 +58,7 @@ object TagWriter {
                 // A Tag's tech list is fixed when it's discovered, so Ndef.get(tag) is always null
                 // here and we can't read back yet. Next time the tag touches it shows up as Ndef,
                 // so the normal path rewrites and verifies it. Don't log an unchecked tag.
-                Outcome.Failure("This was a blank tag, so it had to be set up first. Lift it away, then hold it to the phone again to finish.")
+                Outcome.Formatted("It was a blank tag, so it had to be set up first. Lift it away, then hold it to the phone again to finish.")
             } catch (e: TagLostException) {
                 Outcome.Failure(MOVED)
             } catch (e: IOException) {

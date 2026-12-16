@@ -18,7 +18,11 @@ No AndroidX and no other dependencies: just the plain framework, `minSdk 26`, `t
 4. You get a buzz and **✓ Written** once the tag has been written and read back.
    Tap **Write another with this link** to write duplicates.
 5. Tap an old entry under **Tags written** to write the same link onto another tag.
-   **Export log** sends the log as plain text to email, Keep, Drive, etc.
+   **Export log** sends the log as plain text to email, Keep, Drive, etc. (it appears once there's
+   something in the log).
+
+A copied link is offered once: after **Cancel** it doesn't come back, even after a rotation or a
+restart. Copy it again, or tap **Use copied link**, to use it again.
 
 ### The memorabilia list
 
@@ -27,14 +31,21 @@ account: see [docs/memorabilia-setup.md](docs/memorabilia-setup.md)). Copy or sh
 app link (`https://script.google.com/macros/s/…/exec`) to Tag Writer once. After that:
 
 - **Needs a tag** lists every item without a sticker. Tap one and hold a tag to the phone.
-- Writing a tag ticks the item off in the sheet, whichever way the link got into the app.
+- Writing a tag ticks the item off in the sheet. Tapping an item ticks off just that item. A link
+  that came in another way (share, clipboard, log) ticks off the items with the same page, even if
+  their row only shows up a little later.
+- Ticks wait on the phone until the sheet confirms them, so a slow or offline moment never loses one.
 - **Add an item** opens the form. Fill in just a name and a link to put any URL on the list.
+- If the list can't load, the message says whether it's the internet, the link (deleted
+  deployment), the web app's access setting, or the script itself.
 
 What the app checks:
-- Any http(s) link can be written.
+- Any http(s) link can be written. A bare `www.` address gets `https://`. A link ending in `)`
+  (like a Wikipedia page) keeps it.
 - Private `photos.google.com/album/...` URLs only open for the owner, so the app shows a heads-up,
   but it still writes them.
-- A brand-new blank (unformatted) tag gets set up on the first touch. Lift it away and touch again to finish and check it.
+- A link too long for an NTAG215 gets a warning as soon as it's ready to write.
+- A brand-new blank (unformatted) tag gets set up on the first touch ("Blank tag set up: touch it again"). Lift it away and touch again to finish and check it.
 
 ## Recommended tags
 
@@ -48,8 +59,11 @@ Requires JDK 17 and the Android SDK (path in `local.properties`).
 
 ```sh
 ./gradlew assembleRelease          # -> app/build/outputs/apk/release/app-release.apk
-./gradlew testDebugUnitTest lintDebug
+./gradlew testReleaseUnitTest lintRelease
+node apps-script/test.js && node apps-script/qa-test.js
 ```
+
+Manual checks on the phone and in Mom's account: [docs/testing.md](docs/testing.md).
 
 The release build is signed with the **debug key** (`~/.android/debug.keystore` on this Mac), so there's no keystore setup.
 
@@ -80,12 +94,14 @@ This app is signed with `~/.android/debug.keystore` on this Mac, so:
 
 - [`docs/requirements.md`](docs/requirements.md): user stories, requirements and decisions.
 - [`docs/memorabilia-setup.md`](docs/memorabilia-setup.md): setting up the form, sheet and script in Mom's Google account.
+- [`docs/testing.md`](docs/testing.md): the manual test checklist for the real Pixel and the acceptance tests for the record.
 
 ## Code layout
 
-- `LinkCheck.kt`: pulls the URL out of shared text and flags owner-only Google Photos links (pure Kotlin, unit tested).
+- `LinkCheck.kt`: pulls the URL out of shared text, flags owner-only Google Photos links, compares links to the same page, and sizes a link for a tag (pure Kotlin, unit tested).
+- `ClipboardGate.kt`: decides whether a copied link is offered (each clip once).
 - `TagWriter.kt`: writes one NDEF URI record and reads it back.
 - `TagLog.kt`: the "which tag opens what" log, in SharedPreferences.
-- `MemorabiliaList.kt`: reads the memorabilia index from the Apps Script web app and marks items tagged.
-- `apps-script/`: the Google Apps Script (`Code.gs`, `appsscript.json`) that builds the record. `node apps-script/test.js` checks its logic.
+- `MemorabiliaList.kt`: reads the memorabilia index from the Apps Script web app, explains failures, and keeps the queue of ticks waiting for the sheet.
+- `apps-script/`: the Google Apps Script (`Code.gs`, `appsscript.json`) that builds the record. `node apps-script/test.js` and `node apps-script/qa-test.js` check its logic against fake Google services.
 - `MainActivity.kt`: UI, share intent, NFC reader mode (on whenever the app is in the foreground, so tags never open their old link).
