@@ -66,9 +66,13 @@ This app is signed with `~/.android/debug.keystore` on this Mac, so:
 - Before any uninstall, use **Export log** to save a copy.
 - `adb install -r` keeps the log as long as the key matches.
 
+## Docs
+
+- [`docs/requirements.md`](docs/requirements.md): user stories, requirements and the plan for automating the memorabilia record.
+
 ## Code layout
 
-- `LinkCheck.kt`: pulls the URL out of shared text and classifies it (pure Kotlin, unit tested).
+- `LinkCheck.kt`: pulls the URL out of shared text and flags owner-only Google Photos links (pure Kotlin, unit tested).
 - `TagWriter.kt`: writes one NDEF URI record and reads it back.
 - `TagLog.kt`: the "which tag opens what" log, in SharedPreferences.
-- `MainActivity.kt`: UI, share intent, NFC reader mode (on only while armed and in the foreground).
+- `MainActivity.kt`: UI, share intent, NFC reader mode (on whenever the app is in the foreground, so tags never open their old link).
