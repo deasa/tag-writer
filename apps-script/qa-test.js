@@ -70,12 +70,23 @@ const post = (ctx, contents) => JSON.parse(ctx.doPost(contents === undefined ? {
 //   match covering a whole Text element is not partial (the blocker found in review-script #1).
 // - getChildIndex throws for an element that isn't a direct child; removing a container's last
 //   paragraph throws; a removed element has no parent.
-function makeBody(texts, { nestedIndex = -1 } = {}) {
-  const body = { type: 'BODY', children: [] };
+function makeBody(texts, { nestedIndex = -1, buttonIndex = -1 } = {}) {
+  const body = { type: 'BODY', children: [], getType: () => 'BODY' };
   const container = (c) => Object.assign(c, {
     getChildIndex: (el) => { const i = c.children.indexOf(el); if (i < 0) throw new Error('Element does not contain the specified child element.'); return i; },
     getNumChildren: () => c.children.length,
     insertParagraph: (i, t) => { const p = mkPara(t, c); c.children.splice(i, 0, p); return p; },
+    insertImage: (i, blob) => {
+      const p = mkPara('', c);
+      const image = {
+        w: blob.w, h: blob.h, id: blob.id, getWidth: () => image.w, getHeight: () => image.h,
+        setWidth: (v) => { image.w = v; return image; }, setHeight: (v) => { image.h = v; return image; },
+        getParent: () => p,
+      };
+      Object.assign(p, { image, asParagraph: () => p, setAlignment: () => p, setSpacingAfter: () => p });
+      c.children.splice(i, 0, p);
+      return image;
+    },
   });
   const mkPara = (t, parent) => {
     const p = { type: 'PARAGRAPH', parent, attrs: { heading: 'NORMAL' } };
@@ -92,7 +103,11 @@ function makeBody(texts, { nestedIndex = -1 } = {}) {
         if (a < 0 || a > text.s.length) throw new Error('Invalid offset ' + a);
         text.s = text.s.slice(0, a) + v + text.s.slice(a); return text;
       },
-      setLinkUrl: (a, b, url) => { text.links.push([a, b, url]); return text; },
+      setLinkUrl: (a, b, url) => { text.links.push([a, b, url]); text.color = 'BLUE'; text.underline = true; return text; },
+      color: 'TEMPLATE', underline: false,
+      getForegroundColor: () => text.color,
+      setForegroundColor: (a, b, v) => { text.color = v; return text; },
+      setUnderline: (a, b, v) => { text.underline = v; return text; },
     };
     Object.assign(p, {
       text, getType: () => 'PARAGRAPH', getParent: () => p.parent, getText: () => text.s,
@@ -109,7 +124,18 @@ function makeBody(texts, { nestedIndex = -1 } = {}) {
   };
   container(body);
   texts.forEach((t, i) => {
-    if (i === nestedIndex) {
+    if (i === buttonIndex) {
+      // The template's button: a table with one cell holding just this paragraph.
+      const table = {
+        type: 'TABLE', parent: body, children: [], getType: () => 'TABLE', getParent: () => body,
+        getNumRows: () => 1, getRow: () => ({ getNumCells: () => 1 }),
+        removeFromParent: () => { body.children.splice(body.children.indexOf(table), 1); },
+      };
+      const cell = container({ type: 'TABLE_CELL', parent: table, children: [], getType: () => 'TABLE_CELL', getParent: () => table, asTableCell: () => cell, getParentTable: () => table });
+      cell.children.push(mkPara(t, cell));
+      table.children.push(cell);
+      body.children.push(table);
+    } else if (i === nestedIndex) {
       // A table holding one cell holding this paragraph and an empty one after it.
       const table = { type: 'TABLE', parent: body, children: [], getType: () => 'TABLE', getParent: () => body };
       const cell = container({ type: 'TABLE_CELL', parent: table, children: [], getType: () => 'TABLE_CELL', getParent: () => table });
@@ -565,17 +591,17 @@ check('fillPlaceholders_: placeholder inside a table cell with a value is filled
 check('fillPlaceholders_: {{PHOTOS}} paragraph is returned for photos, emptied', () => {
   const ctx = load();
   const body = makeBody(TEMPLATE);
-  const res = fill(ctx, body, { '{{PHOTOS}}': vm.runInContext('PHOTOS_ANCHOR', ctx), '{{NAME}}': 'Shell' });
-  assert.strictEqual(res.photos.paragraph, body.paras()[3]);
-  assert.strictEqual(res.photos.keep, false);
+  const res = fill(ctx, body, { '{{PHOTOS}}': vm.runInContext('PHOTO_ANCHOR', ctx), '{{NAME}}': 'Shell' });
+  assert.strictEqual(res['{{PHOTOS}}'].paragraph, body.paras()[3]);
+  assert.strictEqual(res['{{PHOTOS}}'].keep, false);
   assert.strictEqual(body.texts()[3], '');
 });
 
 check('fillPlaceholders_: {{PHOTOS}} inside a caption keeps the caption', () => {
   const ctx = load();
   const body = makeBody(['Pictures of it: {{PHOTOS}} (tap to zoom)', '']);
-  const res = fill(ctx, body, { '{{PHOTOS}}': vm.runInContext('PHOTOS_ANCHOR', ctx) });
-  assert.strictEqual(res.photos.keep, true);
+  const res = fill(ctx, body, { '{{PHOTOS}}': vm.runInContext('PHOTO_ANCHOR', ctx) });
+  assert.strictEqual(res['{{PHOTOS}}'].keep, true);
 });
 
 check('removeParagraph_: middle paragraph removed, last one cleared, inside a table cell too', () => {
@@ -662,6 +688,131 @@ check('formatWhen_: a date typed with a day keeps the day', () => {
   ctx.formatWhen_(new Date(2025, 3, 15));
   ctx.formatWhen_(new Date(2025, 3, 1));
   assert.deepStrictEqual(patterns, ['d MMM yyyy', 'MMM yyyy']);
+});
+
+check('createTemplate_: works when Paragraph.setText() returns nothing, as in real Docs', () => {
+  const ctx = load();
+  const chain = (o, names) => { names.forEach((n) => { o[n] = () => o; }); return o; };
+  const para = (text) => {
+    const p = chain({ text, heading: null }, ['setLineSpacing', 'setSpacingBefore', 'setSpacingAfter', 'setAlignment', 'asParagraph']);
+    p.setText = (v) => { p.text = v; }; // void, unlike Text.setText()
+    p.setHeading = (h) => { p.heading = h; return p; };
+    p.editAsText = () => chain({}, ['setFontFamily', 'setFontSize', 'setForegroundColor', 'setBold']);
+    return p;
+  };
+  const paras = [];
+  let button = null;
+  const body = chain({}, ['setPageWidth', 'setPageHeight', 'setMarginTop', 'setMarginBottom', 'setMarginLeft', 'setMarginRight', 'setAttributes']);
+  Object.assign(body, {
+    clear: () => { paras.splice(0, paras.length, para('')); return body; },
+    getParagraphs: () => paras,
+    appendParagraph: (v) => { const p = para(v); paras.push(p); return p; },
+    appendTable: (cells) => {
+      button = para(cells[0][0]);
+      const cell = chain({ getChild: () => button }, ['setBackgroundColor', 'setPaddingTop', 'setPaddingBottom', 'setPaddingLeft', 'setPaddingRight']);
+      return { setBorderWidth() {}, getCell: () => cell };
+    },
+  });
+  let saved = false, movedTo = null;
+  ctx.DocumentApp.ParagraphHeading = { TITLE: 'TITLE', SUBTITLE: 'SUBTITLE', NORMAL: 'NORMAL' };
+  ctx.DocumentApp.HorizontalAlignment = { CENTER: 'CENTER' };
+  ctx.DocumentApp.Attribute = { BACKGROUND_COLOR: 'BACKGROUND_COLOR' };
+  ctx.DocumentApp.create = () => ({ getBody: () => body, getId: () => 'T', saveAndClose: () => { saved = true; } });
+  ctx.DriveApp.getFileById = () => ({ moveTo: (f) => { movedTo = f; } });
+  ctx.createTemplate_('FOLDER');
+  assert.deepStrictEqual(paras.map((p) => p.text), ['{{COVER}}', '{{NAME}}', '{{WHEN}}', '{{STORY}}', '{{PHOTOS}}', '']);
+  assert.strictEqual(button.text, '{{ALBUM}}');
+  assert.strictEqual(paras[1].heading, 'TITLE');
+  assert.ok(saved);
+  assert.strictEqual(movedTo, 'FOLDER');
+});
+
+// ---- makePage_ with the new template -------------------------------------------------------
+
+const CARD = ['{{COVER}}', '{{NAME}}', '{{WHEN}}', '{{STORY}}', '{{PHOTOS}}', '{{ALBUM}}', ''];
+
+function buildPage(item, texts = CARD, buttonIndex = 5) {
+  const ctx = load();
+  const body = makeBody(texts, { buttonIndex });
+  const folder = { setTrashed() { folder.trashed = true; } };
+  const sizes = { tall: [3000, 4000], wide: [4000, 3000], small: [200, 100] };
+  ctx.DocumentApp.HorizontalAlignment = { CENTER: 'CENTER' };
+  ctx.DocumentApp.openById = () => ({ getBody: () => body, getHeader: () => null, getFooter: () => null, saveAndClose() {} });
+  ctx.DriveApp = {
+    Access: {}, Permission: {},
+    getFolderById: () => ({ createFolder: () => folder }),
+    getFileById: (id) => ({
+      makeCopy: () => ({ getId: () => 'DOC', setSharing() {} }),
+      moveTo() {}, getMimeType: () => 'image/jpeg', getSize: () => 1000,
+      getBlob: () => ({ id, w: sizes[id][0], h: sizes[id][1] }),
+    }),
+  };
+  vm.runInContext(src.slice(src.indexOf('function makePage_('), src.indexOf('// ---- Placeholders ---')), ctx);
+  const row = { notes: '' };
+  const url = ctx.makePage_(Object.assign({ name: 'Shell', when: '2026', story: 'Found it', link: '', photoIds: [] }, item), row);
+  assert.ok(!folder.trashed);
+  return { body, row, url, outline: body.paras().map((p) => (p.image ? '[' + p.image.id + ']' : p.text.s)) };
+}
+
+check('makePage_: first photo on top, the rest after the story, then the button', () => {
+  const { outline, row, body } = buildPage({ photoIds: ['tall', 'wide', 'small'], link: 'https://photos.app.goo.gl/x' });
+  assert.deepStrictEqual(outline, ['[tall]', 'Shell', '2026', 'Found it', '[wide]', '[small]', 'See more photos and videos', '']);
+  assert.strictEqual(row.notes, '');
+  const button = body.paras()[6].text;
+  assert.deepStrictEqual(button.links, [[0, 25, 'https://photos.app.goo.gl/x']]);
+  assert.strictEqual(button.color, 'TEMPLATE'); // white on the button, not link blue
+  assert.strictEqual(button.underline, false);
+});
+
+check('makePage_: every photo fits a phone screen, and keeps its shape', () => {
+  const { body } = buildPage({ photoIds: ['tall', 'wide', 'small'] });
+  const size = body.paras().filter((p) => p.image).map((p) => [p.image.w, p.image.h]);
+  assert.deepStrictEqual(size, [[340, 453], [340, 255], [200, 100]]);
+});
+
+check('makePage_: no photos and no link leaves no gaps and no empty button', () => {
+  assert.deepStrictEqual(buildPage({}).outline, ['Shell', '2026', 'Found it', '']);
+  assert.deepStrictEqual(buildPage({ when: '', story: '' }).outline, ['Shell', '']);
+});
+
+check('makePage_: a template without {{COVER}} keeps every photo at {{PHOTOS}}', () => {
+  const old = ['{{NAME}}', '{{WHEN}}', '{{STORY}}', '{{PHOTOS}}', 'More photos and videos: {{LINK}}', ''];
+  const { outline } = buildPage({ photoIds: ['tall', 'wide'], link: 'https://a.test' }, old, -1);
+  assert.deepStrictEqual(outline, ['Shell', '2026', 'Found it', '[tall]', '[wide]', 'More photos and videos: https://a.test', '']);
+});
+
+check('linkLabel_: the button says what the link is', () => {
+  const ctx = load();
+  assert.strictEqual(ctx.linkLabel_('https://youtu.be/x'), 'Watch the video');
+  assert.strictEqual(ctx.linkLabel_('https://www.youtube.com/watch?v=x'), 'Watch the video');
+  assert.strictEqual(ctx.linkLabel_('https://photos.google.com/share/x?key=y'), 'See more photos and videos');
+  assert.strictEqual(ctx.linkLabel_('https://a.test'), 'See more');
+});
+
+check('addItem_: a Google Photos link without its key gets a note', () => {
+  const ctx = load();
+  const add = (link) => { ctx.addItem_({ name: 'A', when: '', story: 'x', link, photoIds: [] }); return ctx.sheet.data[ctx.sheet.data.length - 1][8]; };
+  assert.match(add('https://photos.google.com/share/AF1Qip'), /Create link/);
+  assert.match(add('https://photos.google.com/album/AF1Qip'), /Create link/);
+  assert.strictEqual(add('https://photos.google.com/share/AF1Qip?key=abc'), '');
+  assert.strictEqual(add('https://photos.app.goo.gl/abc'), '');
+});
+
+check('retireOldTemplate_: an untouched old template is set aside, an edited or current one is kept', () => {
+  const run = (text, version) => {
+    const props = { TEMPLATE_ID: 'T', TEMPLATE_VERSION: version };
+    const ctx = load({ props });
+    let renamed = null;
+    ctx.DocumentApp.openById = () => ({ getBody: () => ({ getText: () => text }) });
+    ctx.DriveApp.getFileById = () => ({ setName: (n) => { renamed = n; } });
+    const store = { getProperty: (k) => props[k] ?? null, deleteProperty: (k) => { delete props[k]; } };
+    ctx.retireOldTemplate_(store);
+    return [props.TEMPLATE_ID, renamed && renamed.slice(0, 3)];
+  };
+  const original = '{{NAME}}\n{{WHEN}}\n{{STORY}}\n{{PHOTOS}}\nMore photos and videos: {{LINK}}\n';
+  assert.deepStrictEqual(run(original), [undefined, 'Old']);
+  assert.deepStrictEqual(run('My own words {{NAME}}'), ['T', null]);
+  assert.deepStrictEqual(run(original, '2'), ['T', null]);
 });
 
 // ---- Report --------------------------------------------------------------------------------

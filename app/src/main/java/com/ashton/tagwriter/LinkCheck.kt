@@ -61,8 +61,10 @@ object LinkCheck {
         val url = extractUrl(sharedText) ?: return Result.NoLink
         val host = host(url)
         val path = "/" + url.substringAfter("://").substringAfter('/', "").lowercase()
-        // photos.google.com/album/..., /photo/... are the owner's own view; /share/... is public.
-        val ownerOnly = host == "photos.google.com" && !Regex("""^(/u/\d+)?/share/""").containsMatchIn(path)
+        // photos.google.com/album/..., /photo/... are the owner's own view. /share/... is public, but
+        // only with its ?key=: copied from the address bar without it, others get "not found".
+        val shared = Regex("""^(/u/\d+)?/share/""").containsMatchIn(path) && Regex("""[?&]key=[^&#]""").containsMatchIn(path)
+        val ownerOnly = host == "photos.google.com" && !shared
         return Result.Link(url, ownerOnly)
     }
 

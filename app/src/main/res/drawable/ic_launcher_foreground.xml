@@ -14,19 +14,19 @@
     <!-- Three wireless waves on the tag face. -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#1A73E8"
+        android:strokeColor="#9E1238"
         android:strokeWidth="2.6"
         android:strokeLineCap="round"
         android:pathData="M54,49 A7,7 0 0,1 54,59" />
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#1A73E8"
+        android:strokeColor="#9E1238"
         android:strokeWidth="2.6"
         android:strokeLineCap="round"
         android:pathData="M60,45 A12,12 0 0,1 60,63" />
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#1A73E8"
+        android:strokeColor="#9E1238"
         android:strokeWidth="2.6"
         android:strokeLineCap="round"
         android:pathData="M66,41 A17,17 0 0,1 66,67" />

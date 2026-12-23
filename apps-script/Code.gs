@@ -18,12 +18,27 @@ const CONFIG = {
   //   'doc' - the Google Doc, viewable by anyone with the link.
   //   'web' - the Doc's published-to-web page: read-only, no Google sign-in prompts or app banners.
   PAGE_LINK: 'doc',
-  // Photo width on the page, in pixels (Docs sizes images at 96 pixels per inch). A US Letter page
-  // with 1-inch margins is 624 pixels wide between the margins, so 600 fills the width.
-  PHOTO_WIDTH: 600,
+  // Largest photo on the page, in pixels. Phones without the Docs app show photos at exactly this
+  // size and cut off whatever doesn't fit, so keep the width at 340 or less.
+  PHOTO_WIDTH: 340,
+  PHOTO_HEIGHT: 460,
   // Photos bigger than this, or not JPEG/PNG/GIF (e.g. iPhone HEIC), go in as Drive's preview
   // instead of the original. Downloading big originals risks the 6-minute script time limit.
   MAX_DIRECT_PHOTO_BYTES: 3 * 1024 * 1024,
+};
+
+/** The look of new pages. Points, except where it says pixels. Only used when setup() makes the template. */
+const LOOK = {
+  VERSION: '2',
+  PAGE_WIDTH: 300, // a tall, phone-shaped card
+  PAGE_HEIGHT: 800,
+  MARGIN: 22,
+  PAPER: '#FCF6F8',
+  INK: '#2A2230',
+  SOFT: '#7A6B7E',
+  CRANBERRY: '#9E1238',
+  TITLE_FONT: 'Fraunces',
+  TEXT_FONT: 'Inter',
 };
 
 /** Columns of the Items tab, found by header name, so columns can be moved or added freely. */
@@ -69,7 +84,12 @@ function setup() {
   });
   setUpItemsTab_(ss);
 
-  reuseOrCreate_(props, 'TEMPLATE_ID', (id) => DocumentApp.openById(id), () => createTemplate_(folder));
+  const templateNote = retireOldTemplate_(props);
+  reuseOrCreate_(props, 'TEMPLATE_ID', (id) => DocumentApp.openById(id), () => {
+    const made = createTemplate_(folder);
+    props.setProperty('TEMPLATE_VERSION', LOOK.VERSION);
+    return made;
+  });
 
   const form = reuseOrCreate_(props, 'FORM_ID', (id) => FormApp.openById(id), () => createForm_(folder, ss));
 
@@ -109,11 +129,14 @@ function setup() {
       'Edit the form:     ' + form.getEditUrl(),
       'Index sheet:       ' + ss.getUrl(),
       'Folder:            ' + folder.getUrl(),
+      templateNote,
       hasPhotos
         ? 'Photos question:   found.'
         : 'NEXT: open "Edit the form" and add a File upload question titled "Photos" (see the setup guide).',
       'NEXT: Deploy > New deployment > Web app, and send the web app URL to Tag Writer.',
-    ].join('\n')
+    ]
+      .filter((line) => line)
+      .join('\n')
   );
 }
 
@@ -165,19 +188,77 @@ function setUpItemsTab_(ss) {
   sheet.setColumnWidth(cols[COL.TAG_LINK] + 1, 260);
 }
 
+/** What earlier versions of setup() put in the template. */
+const OLD_TEMPLATE_TEXT = '{{NAME}} {{WHEN}} {{STORY}} {{PHOTOS}} More photos and videos: {{LINK}}';
+
+/**
+ * A template from an earlier version that nobody has reworded is renamed and set aside (never
+ * deleted), so setup() makes one with the new look. One that has been edited is kept.
+ */
+function retireOldTemplate_(props) {
+  const id = props.getProperty('TEMPLATE_ID');
+  if (!id || props.getProperty('TEMPLATE_VERSION') === LOOK.VERSION) return '';
+  try {
+    const text = DocumentApp.openById(id).getBody().getText().replace(/\s+/g, ' ').trim();
+    if (text !== OLD_TEMPLATE_TEXT) {
+      return 'Page template:     kept, because it has been edited. For the new look, delete it and run setup again.';
+    }
+    DriveApp.getFileById(id).setName('Old item page template (not used any more)');
+  } catch (e) {
+    return ''; // Deleted: reuseOrCreate_ makes a new one.
+  }
+  props.deleteProperty('TEMPLATE_ID');
+  return 'Page template:     updated to the new look. The old one was renamed, and can be deleted.';
+}
+
+/** A phone-shaped card: photo, name, when, story, more photos, and a button for the link. */
 function createTemplate_(folder) {
   const doc = DocumentApp.create(CONFIG.TEMPLATE_NAME);
   const body = doc.getBody();
   body.clear();
-  body.getParagraphs()[0].setText('{{NAME}}').setHeading(DocumentApp.ParagraphHeading.TITLE);
-  body.appendParagraph('{{WHEN}}').setHeading(DocumentApp.ParagraphHeading.SUBTITLE);
-  body.appendParagraph('{{STORY}}').setHeading(DocumentApp.ParagraphHeading.NORMAL).setLineSpacing(1.3);
-  body.appendParagraph('{{PHOTOS}}').setHeading(DocumentApp.ParagraphHeading.NORMAL);
-  body.appendParagraph('More photos and videos: {{LINK}}').setHeading(DocumentApp.ParagraphHeading.NORMAL);
+  body.setPageWidth(LOOK.PAGE_WIDTH).setPageHeight(LOOK.PAGE_HEIGHT);
+  body.setMarginTop(LOOK.MARGIN).setMarginBottom(LOOK.MARGIN).setMarginLeft(LOOK.MARGIN).setMarginRight(LOOK.MARGIN);
+  try {
+    body.setAttributes({ [DocumentApp.Attribute.BACKGROUND_COLOR]: LOOK.PAPER });
+  } catch (e) {
+    // A white page is fine too.
+  }
+
+  // Paragraph.setText() returns nothing (unlike Text.setText()), so it can't be chained.
+  const cover = body.getParagraphs()[0];
+  cover.setText('{{COVER}}');
+  styleParagraph_(cover, 'NORMAL', LOOK.TEXT_FONT, 11, LOOK.SOFT, false);
+  styleParagraph_(body.appendParagraph('{{NAME}}'), 'TITLE', LOOK.TITLE_FONT, 27, LOOK.CRANBERRY, true)
+    .setLineSpacing(1.05)
+    .setSpacingBefore(8)
+    .setSpacingAfter(2);
+  styleParagraph_(body.appendParagraph('{{WHEN}}'), 'SUBTITLE', LOOK.TEXT_FONT, 12, LOOK.SOFT, false)
+    .setSpacingBefore(0)
+    .setSpacingAfter(12);
+  styleParagraph_(body.appendParagraph('{{STORY}}'), 'NORMAL', LOOK.TEXT_FONT, 13, LOOK.INK, false)
+    .setLineSpacing(1.5)
+    .setSpacingAfter(12);
+  styleParagraph_(body.appendParagraph('{{PHOTOS}}'), 'NORMAL', LOOK.TEXT_FONT, 11, LOOK.SOFT, false);
+
+  const table = body.appendTable([['{{ALBUM}}']]);
+  table.setBorderWidth(0);
+  const cell = table.getCell(0, 0);
+  cell.setBackgroundColor(LOOK.CRANBERRY);
+  cell.setPaddingTop(12).setPaddingBottom(12).setPaddingLeft(12).setPaddingRight(12);
+  styleParagraph_(cell.getChild(0).asParagraph(), 'NORMAL', LOOK.TEXT_FONT, 13, '#FFFFFF', true).setAlignment(
+    DocumentApp.HorizontalAlignment.CENTER
+  );
   body.appendParagraph('');
   doc.saveAndClose();
   DriveApp.getFileById(doc.getId()).moveTo(folder);
   return doc;
+}
+
+/** The heading goes first: setting it resets the font. Returns the paragraph. */
+function styleParagraph_(paragraph, heading, font, size, color, bold) {
+  paragraph.setHeading(DocumentApp.ParagraphHeading[heading]);
+  paragraph.editAsText().setFontFamily(font).setFontSize(size).setForegroundColor(color).setBold(bold);
+  return paragraph;
 }
 
 function createForm_(folder, ss) {
@@ -185,7 +266,7 @@ function createForm_(folder, ss) {
   DriveApp.getFileById(form.getId()).moveTo(folder);
   form
     .setDescription(
-      'One entry per item. Each entry gets its own page with the story and photos, ' +
+      'One entry per keepsake. Each one gets its own page with the story and photos, ' +
         'and shows up in Tag Writer ready for a sticker.\n\n' +
         'Just want a sticker to open a link? Fill in the name and the link, and leave the rest blank.'
     )
@@ -325,7 +406,23 @@ function addItem_(a) {
     }
   }
   row.tagLink = makePage ? row.page : a.link;
+  if (privatePhotosLink_(a.link)) {
+    addNote_(row, "This Google Photos link probably won't open for other people. In Google Photos, use Share > Create link.");
+  }
   appendRow_(row);
+}
+
+/** A Google Photos address copied from the browser: it opens for its owner, but not for visitors. */
+function privatePhotosLink_(link) {
+  if (!/^https?:\/\/photos\.google\.com\//i.test(link)) return false;
+  return !(/^https?:\/\/[^/]+(\/u\/\d+)?\/share\//i.test(link) && /[?&]key=[^&#]/i.test(link));
+}
+
+/** What the button on the page says. */
+function linkLabel_(link) {
+  if (/^https?:\/\/(photos\.app\.goo\.gl|photos\.google\.com)\//i.test(link)) return 'See more photos and videos';
+  if (/^https?:\/\/((www|m)\.)?(youtube\.com|youtu\.be)\//i.test(link)) return 'Watch the video';
+  return 'See more';
 }
 
 function addNote_(row, note) {
@@ -342,19 +439,35 @@ function makePage_(a, row) {
     const doc = DocumentApp.openById(file.getId());
     const body = doc.getBody();
 
-    const values = { '{{NAME}}': a.name, '{{WHEN}}': a.when, '{{STORY}}': a.story, '{{LINK}}': a.link };
+    const values = {
+      '{{NAME}}': a.name,
+      '{{WHEN}}': a.when,
+      '{{STORY}}': a.story,
+      '{{LINK}}': a.link,
+      '{{ALBUM}}': a.link ? { text: linkLabel_(a.link), url: a.link } : '',
+    };
     [doc.getHeader(), doc.getFooter()].forEach((section) => {
       if (section) fillPlaceholders_(section, values);
     });
-    const photos = fillPlaceholders_(body, Object.assign({ '{{PHOTOS}}': PHOTOS_ANCHOR }, values)).photos;
+    const anchors = fillPlaceholders_(body, Object.assign({ '{{COVER}}': PHOTO_ANCHOR, '{{PHOTOS}}': PHOTO_ANCHOR }, values));
+    const cover = anchors['{{COVER}}'];
+    const photos = anchors['{{PHOTOS}}'];
 
-    if (a.photoIds.length) {
+    // The first photo goes at {{COVER}}, if the template has one.
+    const waiting = a.photoIds.slice();
+    if (cover) {
+      const container = cover.paragraph.getParent();
+      const index = container.getChildIndex(cover.paragraph) + (cover.keep ? 1 : 0);
+      if (waiting.length) addPhoto_(container, index, waiting.shift(), folder, row, state);
+      if (!cover.keep) removeParagraph_(cover.paragraph);
+    }
+    if (waiting.length) {
       // No {{PHOTOS}} in the template: put them at the end rather than leave them out.
       const container = photos ? photos.paragraph.getParent() : body;
       let index = photos
         ? container.getChildIndex(photos.paragraph) + (photos.keep ? 1 : 0)
         : Math.max(0, body.getNumChildren() - 1);
-      a.photoIds.forEach((id) => {
+      waiting.forEach((id) => {
         if (addPhoto_(container, index, id, folder, row, state)) index++;
       });
     }
@@ -386,7 +499,7 @@ function makePage_(a, row) {
 // ---- Placeholders --------------------------------------------------------------------------
 
 /** Marks where photos go: fillPlaceholders_ returns its paragraph instead of filling it. */
-const PHOTOS_ANCHOR = {};
+const PHOTO_ANCHOR = {};
 
 /**
  * Fills every occurrence of the placeholders in `values` (e.g. {'{{NAME}}': 'Shell'}) inside a
@@ -395,11 +508,11 @@ const PHOTOS_ANCHOR = {};
  * All placeholders are found before any is filled, and filled from the end of the document
  * backwards, so offsets stay valid and text Mom typed that happens to contain "{{LINK}}" is never
  * filled in later. An empty value removes the placeholder, and its paragraph too if nothing
- * meaningful is left on it. {{LINK}} becomes a clickable link. A multi-paragraph story on a line
- * of its own becomes real paragraphs.
+ * meaningful is left on it. {{LINK}} becomes a clickable link, and a { text, url } value becomes
+ * linked text. A multi-paragraph story on a line of its own becomes real paragraphs.
  *
- * Returns { photos: { paragraph, keep } | null } for PHOTOS_ANCHOR: the first {{PHOTOS}}
- * paragraph, with its placeholder removed. keep is true when other text is left on it.
+ * Returns { [token]: { paragraph, keep } } for each PHOTO_ANCHOR found: its first paragraph, with
+ * the placeholder removed. keep is true when other text is left on it.
  */
 function fillPlaceholders_(container, values) {
   // One search for any {{WORD}}, in document order. (findText's regular expressions don't fully
@@ -411,28 +524,31 @@ function fillPlaceholders_(container, values) {
     if (at.token in values) found.push(at);
   }
 
-  let photos = null;
+  const anchors = {};
   const emptied = [];
   for (let i = found.length - 1; i >= 0; i--) {
     const at = found[i];
     const value = values[at.token];
-    if (value === PHOTOS_ANCHOR) {
+    if (value === PHOTO_ANCHOR) {
       deletePlaceholder_(at);
-      if (photos) emptied.push(photos.paragraph); // only the first {{PHOTOS}} gets the photos
-      photos = { paragraph: at.paragraph };
+      if (anchors[at.token]) emptied.push(anchors[at.token].paragraph); // only the first one gets photos
+      anchors[at.token] = { paragraph: at.paragraph, keep: false };
     } else if (!value) {
       deletePlaceholder_(at);
       emptied.push(at.paragraph);
     } else {
-      replacePlaceholder_(at, String(value));
+      if (value.url) replacePlaceholder_(at, value.text, value.url);
+      else replacePlaceholder_(at, String(value), at.token === '{{LINK}}' ? String(value) : '');
     }
   }
 
   emptied.forEach((p) => {
     if (p.getParent() && !meaningful_(p.getText())) removeParagraph_(p);
   });
-  if (photos) photos.keep = meaningful_(photos.paragraph.getText());
-  return { photos };
+  Object.keys(anchors).forEach((token) => {
+    anchors[token].keep = meaningful_(anchors[token].paragraph.getText());
+  });
+  return anchors;
 }
 
 function placeholderAt_(range) {
@@ -454,8 +570,7 @@ function placeholderAt_(range) {
   return { token: text.getText().slice(start, end + 1), text, partial, start, end, paragraph };
 }
 
-function replacePlaceholder_(at, value) {
-  const isLink = at.token === '{{LINK}}';
+function replacePlaceholder_(at, value, url) {
   let lines = [value];
   // A story alone on its line: one Doc paragraph per paragraph Mom typed.
   if (
@@ -475,7 +590,13 @@ function replacePlaceholder_(at, value) {
     at.text.insertText(at.start, first);
     at.text.deleteText(at.start + first.length, at.end + first.length);
   }
-  if (isLink && first.length) at.text.setLinkUrl(start, start + first.length - 1, first);
+  if (url && first.length) {
+    const end = start + first.length - 1;
+    // Docs turns links blue and underlined. On a button, keep the template's own colour.
+    const color = url === first ? null : at.text.getForegroundColor(start);
+    at.text.setLinkUrl(start, end, url);
+    if (color) at.text.setForegroundColor(start, end, color).setUnderline(start, end, false);
+  }
 
   if (lines.length > 1) {
     const parent = at.paragraph.getParent();
@@ -514,6 +635,14 @@ function removeParagraph_(paragraph) {
   const parent = paragraph.getParent();
   if (!parent) return;
   if (parent.getChildIndex(paragraph) === parent.getNumChildren() - 1) {
+    // A button with no link: remove the whole one-cell table, not just its words.
+    if (parent.getType() === DocumentApp.ElementType.TABLE_CELL && parent.getNumChildren() === 1) {
+      const table = parent.asTableCell().getParentTable();
+      if (table.getNumRows() === 1 && table.getRow(0).getNumCells() === 1) {
+        table.removeFromParent();
+        return;
+      }
+    }
     paragraph.clear();
     return;
   }
@@ -572,10 +701,9 @@ function addPhoto_(container, index, fileId, folder, row, state) {
     }
     const w = image.getWidth();
     const h = image.getHeight();
-    if (w > CONFIG.PHOTO_WIDTH) {
-      image.setWidth(CONFIG.PHOTO_WIDTH).setHeight(Math.max(1, Math.round((h * CONFIG.PHOTO_WIDTH) / w)));
-    }
-    image.getParent().asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    const scale = Math.min(1, CONFIG.PHOTO_WIDTH / w, CONFIG.PHOTO_HEIGHT / h);
+    if (scale < 1) image.setWidth(Math.max(1, Math.round(w * scale))).setHeight(Math.max(1, Math.round(h * scale)));
+    image.getParent().asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER).setSpacingAfter(8);
     return true;
   } catch (err) {
     addNote_(row, 'A photo could not be added: ' + err.message);

@@ -127,16 +127,21 @@ or on Dad's phone.
   tag's old link instead of writing. This holds when NFC is switched on from Quick Settings while
   the app is open, whatever it's showing. Only one copy of the app ever runs (`singleTask`), so
   links shared from Sheets or Docs don't start a second copy that can't use NFC. Opening the app
-  from its icon while it's already running keeps a link that's ready to write, and the ✓ Written
+  from its icon while it's already running keeps a link that's ready to write, and the Written
   screen. A phone without NFC still offers Cancel.
 - **R-9** Vibrate on success and failure.
+- **R-31** Writing has its own screen: a picture of where to hold the sticker (at the phone's real
+  antenna position on Android 14+), then a tick or what went wrong. **Back** returns home and drops
+  the link. Links are described in words ("Google Doc"); the address is one tap away.
+- **R-32** Follow the phone's light or dark theme, and stay usable with large text.
 
 ### Labels and log
 - **R-10** Pre-fill a blank label with the page's title (og:title, or `<title>` if og:title is
   missing or blank), following redirects, with Google's " - Google Photos/Docs/…" suffix removed.
   If a shared or copied link is one of Mom's items, use the item's name instead. Never overwrite a
   label the user typed.
-- **R-11** Keep a log, newest first, of label, link and date for every successful write.
+- **R-11** Keep a log, newest first, of label, link and date for every successful write. On screen,
+  tags with the same link are shown together with a count.
 - **R-12** Tapping a log entry gets ready to write that link again, with its label.
 - **R-13** Export the log as plain text through the share sheet. Tag Writer itself isn't offered
   as a target, and **Export log** is hidden while the log is empty.
@@ -222,8 +227,10 @@ Google Form ──submit──▶ Apps Script ──▶ Doc per item (public)
   to an unrecognised question is added to the story. setup() makes sure the form is published.
 - **R-21** On each submission with a story or photos, or with nothing but a name, the script
   creates a subfolder for the item, copies the Doc template into it, fills in the text, inserts the
-  photos (scaled to the page width) and moves them into the subfolder. A link goes on the page under
-  "More photos and videos", as a clickable link.
+  photos and moves them into the subfolder. The page is phone-shaped, with the first photo on top.
+  Photos are at most 340 × 460 pixels, because phones without the Docs app show them at that exact
+  size and cut off the rest. A link becomes a button that says where it goes. A Google Photos link
+  that only opens for its owner gets a note on the row.
   - Every occurrence of a placeholder is filled, in the body, header and footer, also inside
     tables. All placeholders are found before any is filled, so typed text containing `{{LINK}}`
     stays as typed.

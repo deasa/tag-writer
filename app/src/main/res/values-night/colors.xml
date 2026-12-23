@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#16111A</color>
+    <color name="surface">#241B29</color>
+    <color name="text_primary">#F4EEF3</color>
+    <color name="text_secondary">#BDB1C0</color>
+    <color name="divider">#372B3D</color>
+    <color name="brand">#A9173F</color>
+    <color name="brand_track">#5E0C25</color>
+    <color name="brand_text">#FF9DB3</color>
+    <color name="tonal">#421C2A</color>
+    <color name="gold">#F7BE1E</color>
+    <color name="ring_empty">#6A586F</color>
+    <color name="ok_bg">#17361F</color>
+    <color name="ok_fg">#A3E2B5</color>
+    <color name="err_bg">#46240F</color>
+    <color name="err_fg">#FFC09A</color>
+    <color name="note_bg">#2C2232</color>
+    <color name="note_fg">#F4EEF3</color>
+    <color name="art_phone">#43364A</color>
+    <color name="art_phone_edge">#6B5A73</color>
+    <color name="art_lens">#1D1522</color>
+    <!-- Dark icons on light system bars, and the other way round at night. -->
+    <bool name="light_bars">false</bool>
+</resources>

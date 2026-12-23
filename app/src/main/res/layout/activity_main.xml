@@ -1,109 +1,120 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  root: outermost view. MainActivity adds the system-bar / keyboard insets on top of its 20dp
-  padding, so scrolling content never slides under the status bar.
+  Two screens in one activity: "scroll" is home (progress, the list, tags written), and "focus" is
+  the one job of holding a sticker to the phone. MainActivity shows one or the other, and pads
+  root by the system-bar and keyboard insets.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:padding="20dp"
-    tools:ignore="UselessParent">
+    android:layout_height="match_parent">
 
     <ScrollView
         android:id="@+id/scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:fillViewport="true"
-        android:scrollbarStyle="outsideOverlay">
+        android:clipToPadding="false"
+        android:scrollbars="none">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="32dp">
 
-            <TextView
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="64dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/Headline"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:accessibilityHeading="true"
+                    android:text="Tag Writer"
+                    android:textSize="25sp" />
+
+                <ImageButton
+                    android:id="@+id/moreButton"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="-10dp"
+                    android:background="@drawable/icon_button"
+                    android:contentDescription="More options"
+                    android:src="@drawable/ic_more" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/hero"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                android:text="Tag Writer"
-                android:textColor="@color/text_primary"
-                android:textSize="30sp"
-                android:textStyle="bold" />
+                android:minHeight="164dp"
+                android:gravity="bottom"
+                android:orientation="vertical"
+                android:padding="24dp">
 
+                <TextView
+                    android:id="@+id/heroTitle"
+                    style="@style/Headline"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="64dp"
+                    android:lineSpacingMultiplier="1.05"
+                    android:textColor="@color/on_brand"
+                    android:textSize="29sp" />
+
+                <TextView
+                    android:id="@+id/heroBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:lineSpacingExtra="3dp"
+                    android:textColor="@color/on_brand_soft"
+                    android:textSize="16sp" />
+
+                <ProgressBar
+                    android:id="@+id/heroProgress"
+                    style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="8dp"
+                    android:layout_marginTop="16dp"
+                    android:importantForAccessibility="no"
+                    android:progressDrawable="@drawable/progress"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- Something that just happened: connected, no link found, an error. -->
             <LinearLayout
                 android:id="@+id/statusCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
                 android:orientation="vertical"
-                android:padding="24dp">
+                android:padding="18dp"
+                android:visibility="gone">
 
                 <TextView
                     android:id="@+id/statusTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:accessibilityLiveRegion="polite"
-                    android:textColor="@color/text_primary"
-                    android:textSize="26sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textSize="17sp" />
 
                 <TextView
                     android:id="@+id/statusBody"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
                     android:accessibilityLiveRegion="polite"
-                    android:layout_marginTop="8dp"
-                    android:lineSpacingExtra="3dp"
-                    android:textColor="@color/text_primary"
-                    android:textSize="17sp" />
+                    android:lineSpacingExtra="2dp"
+                    android:textSize="15sp" />
             </LinearLayout>
-
-            <TextView
-                android:id="@+id/linkText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:fontFamily="monospace"
-                android:textColor="@color/text_secondary"
-                android:textIsSelectable="true"
-                android:textSize="13sp"
-                android:visibility="gone" />
-
-            <EditText
-                android:id="@+id/labelInput"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:hint="@string/label_hint"
-                android:imeOptions="actionDone"
-                android:importantForAutofill="no"
-                android:inputType="textCapSentences"
-                android:maxLines="1"
-                android:minHeight="56dp"
-                android:textSize="18sp"
-                android:visibility="gone" />
-
-            <Button
-                android:id="@+id/primaryButton"
-                style="@android:style/Widget.Material.Button.Colored"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:minHeight="68dp"
-                android:textAllCaps="false"
-                android:textSize="20sp" />
-
-            <Button
-                android:id="@+id/secondaryButton"
-                style="@android:style/Widget.Material.Button.Borderless.Colored"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:minHeight="56dp"
-                android:textAllCaps="false"
-                android:textSize="18sp"
-                android:visibility="gone" />
 
             <!-- Mom's memorabilia index: shown once Tag Writer is connected to it. -->
             <LinearLayout
@@ -113,29 +124,41 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="24dp"
-                    android:layout_marginBottom="20dp"
-                    android:background="@color/divider" />
-
-                <TextView
-                    android:id="@+id/listTitle"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Needs a tag"
-                    android:textColor="@color/text_primary"
-                    android:textSize="20sp"
-                    android:textStyle="bold" />
+                    android:layout_marginTop="24dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/listTitle"
+                        style="@style/Headline"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:accessibilityHeading="true"
+                        android:text="Needs a tag"
+                        android:textSize="22sp" />
+
+                    <ImageButton
+                        android:id="@+id/refreshButton"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:layout_marginEnd="-10dp"
+                        android:background="@drawable/icon_button"
+                        android:contentDescription="Refresh"
+                        android:src="@drawable/ic_refresh" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/listStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="6dp"
+                    android:lineSpacingExtra="2dp"
                     android:textColor="@color/text_secondary"
-                    android:textSize="14sp" />
+                    android:textSize="15sp" />
 
                 <LinearLayout
                     android:id="@+id/itemList"
@@ -143,80 +166,37 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/addItemButton"
-                        style="@android:style/Widget.Material.Button.Borderless.Colored"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minHeight="56dp"
-                        android:text="Add an item"
-                        android:textAllCaps="false"
-                        android:textSize="16sp" />
-
-                    <Button
-                        android:id="@+id/refreshButton"
-                        style="@android:style/Widget.Material.Button.Borderless.Colored"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minHeight="56dp"
-                        android:text="Refresh"
-                        android:textAllCaps="false"
-                        android:textSize="16sp" />
-
-                    <Button
-                        android:id="@+id/disconnectButton"
-                        style="@android:style/Widget.Material.Button.Borderless.Colored"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minHeight="56dp"
-                        android:text="Disconnect"
-                        android:textAllCaps="false"
-                        android:textSize="16sp" />
-                </LinearLayout>
+                <Button
+                    android:id="@+id/addItemButton"
+                    style="@style/PillButton.Tonal"
+                    android:layout_marginTop="12dp"
+                    android:text="Add an item" />
             </LinearLayout>
 
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="24dp"
-                android:layout_marginBottom="20dp"
-                android:background="@color/divider" />
+            <Button
+                android:id="@+id/pasteButton"
+                style="@style/PillButton.Text"
+                android:layout_marginTop="8dp"
+                android:text="Use copied link" />
 
             <TextView
+                style="@style/Headline"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:accessibilityHeading="true"
                 android:text="Tags written"
-                android:textColor="@color/text_primary"
-                android:textSize="20sp"
-                android:textStyle="bold" />
+                android:textSize="22sp" />
 
             <TextView
                 android:id="@+id/logHint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="4dp"
                 android:text="Tap one to write it onto another tag."
                 android:textColor="@color/text_secondary"
-                android:textSize="14sp"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/logEmpty"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="No tags written yet."
-                android:textColor="@color/text_secondary"
-                android:textSize="16sp" />
+                android:textSize="15sp" />
 
             <LinearLayout
                 android:id="@+id/logList"
@@ -225,16 +205,128 @@
                 android:orientation="vertical" />
 
             <Button
-                android:id="@+id/exportButton"
-                style="@android:style/Widget.Material.Button.Borderless.Colored"
+                android:id="@+id/showAllButton"
+                style="@style/PillButton.Text"
+                android:visibility="gone" />
+        </LinearLayout>
+    </ScrollView>
+
+    <ScrollView
+        android:id="@+id/focus"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusableInTouchMode="true"
+            android:orientation="vertical"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:paddingBottom="16dp">
+
+            <ImageButton
+                android:id="@+id/closeButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="-12dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/icon_button"
+                android:contentDescription="Close"
+                android:src="@drawable/ic_close" />
+
+            <com.ashton.tagwriter.TagArtView
+                android:id="@+id/art"
+                android:layout_width="match_parent"
+                android:layout_height="260dp"
+                android:layout_weight="1"
+                android:importantForAccessibility="no" />
+
+            <TextView
+                android:id="@+id/focusTitle"
+                android:breakStrategy="balanced"
+                style="@style/Headline"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:minHeight="56dp"
-                android:text="Export log"
-                android:textAllCaps="false"
-                android:textSize="18sp"
+                android:layout_marginTop="16dp"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center"
+                android:lineSpacingMultiplier="1.05"
+                android:textSize="29sp" />
+
+            <TextView
+                android:id="@+id/focusBody"
+                android:breakStrategy="balanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center"
+                android:lineSpacingExtra="3dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/focusNote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:lineSpacingExtra="2dp"
+                android:padding="16dp"
+                android:textSize="15sp"
                 android:visibility="gone" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:background="@drawable/card"
+                android:orientation="vertical"
+                android:paddingStart="18dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="18dp"
+                android:paddingBottom="4dp">
+
+                <EditText
+                    android:id="@+id/labelInput"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@null"
+                    android:fontFamily="sans-serif-medium"
+                    android:hint="@string/label_hint"
+                    android:imeOptions="actionDone"
+                    android:importantForAutofill="no"
+                    android:inputType="textCapSentences"
+                    android:maxLines="1"
+                    android:minHeight="48dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="19sp" />
+
+                <TextView
+                    android:id="@+id/linkText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:lineSpacingExtra="2dp"
+                    android:minHeight="48dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/primaryButton"
+                style="@style/PillButton.Filled"
+                android:layout_marginTop="20dp" />
+
+            <Button
+                android:id="@+id/secondaryButton"
+                style="@style/PillButton.Text"
+                android:layout_marginTop="4dp" />
         </LinearLayout>
     </ScrollView>
 </FrameLayout>

@@ -23,7 +23,7 @@ What happens when someone fills in the form:
 
 | They fill in | The sticker opens |
 |---|---|
-| A story or photos (with or without a link) | A new Doc for the item, with the story, the photos, and the link under "More photos and videos". |
+| A story or photos (with or without a link) | A new Doc for the item, with the first photo on top, then the name, date and story, any other photos, and a button for the link. |
 | A name and a link, and nothing else except maybe **When** | That link, directly. No Doc is made. This is the one for Dad's random URLs. |
 | Only a name | A new Doc with just the name, for Mom to fill in later in the Docs app. |
 
@@ -137,8 +137,10 @@ cells leaves an empty checkbox row behind). Delete the test item's folder too.
 - **Editing a story or adding photos later:** open the item's Doc (in the Docs app or Drive) and
   edit it. The sticker keeps working; it shows the latest version.
 - **Changing how new pages look:** edit the **Item page template (edit me to change how new pages
-  look)** Doc. Keep the `{{NAME}}`, `{{WHEN}}`, `{{STORY}}`, `{{PHOTOS}}` and `{{LINK}}`
-  placeholders where you want those things. It's best to keep each placeholder on its own line:
+  look)** Doc. Keep the placeholders where you want those things:
+  `{{COVER}}` (the first photo), `{{NAME}}`, `{{WHEN}}`, `{{STORY}}`, `{{PHOTOS}}` (the other photos,
+  or all of them if there's no `{{COVER}}`) and `{{ALBUM}}` (the button for the link; `{{LINK}}` shows
+  the address itself). It's best to keep each placeholder on its own line:
   when a field is left blank, its placeholder is removed, and so is its line if nothing else is
   left on it. Placeholders can go in a table, or be used more than once. Existing pages don't change.
 - **Adding a row by hand:** type it into the **Items** tab with at least **Item** and **Tag link**.
@@ -159,7 +161,9 @@ trigger always uses the latest saved code. Changes apply to items added afterwar
 - `PAGE_LINK: 'web'` makes stickers open the Doc's **published-to-web** page instead: a clean,
   read-only page with no Google sign-in prompts or "open in app" banners. If publishing fails, the
   sticker opens the Doc and the row gets a note. Try it with one test item first.
-- `PHOTO_WIDTH` sets how wide photos appear on pages, in pixels. 600 fills a page's width.
+- `PHOTO_WIDTH` and `PHOTO_HEIGHT` set the largest size photos appear at, in pixels. Keep the width at
+  340 or less: phones without the Docs app cut off anything wider.
+- `LOOK` sets the fonts, colours and page size setup uses when it makes the template.
 
 ## Updating the script
 
@@ -169,7 +173,9 @@ When `Code.gs` changes in this repo:
 2. Click **Deploy → Manage deployments**, then the pencil icon, set **Version** to **New version**,
    and click **Deploy**.
 3. Run **setup** once more. It's safe, and it picks up anything new the script needs (for example,
-   it remembers the form's questions so they can be reworded later).
+   it remembers the form's questions so they can be reworded later). If the page template has a new
+   look and nobody has reworded the old one, setup sets the old one aside and makes the new one.
+   Pages already made don't change.
 
 The web app URL stays the same, so Tag Writer doesn't need reconnecting. Without step 2, Tag
 Writer keeps talking to the old version. Don't use **New deployment** for an update: that makes a

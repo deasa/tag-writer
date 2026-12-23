@@ -15,10 +15,10 @@ No AndroidX and no other dependencies: just the plain framework, `minSdk 26`, `t
 2. Optionally type a label, e.g. "Iceland ornament".
 3. When the screen says **Hold a tag to the back of the phone**, hold the sticker still against the phone near the
    NFC antenna, usually around the camera or the middle of the back.
-4. You get a buzz and **✓ Written** once the tag has been written and read back.
+4. You get a buzz and **Written** once the tag has been written and read back.
    Tap **Write another with this link** to write duplicates.
 5. Tap an old entry under **Tags written** to write the same link onto another tag.
-   **Export log** sends the log as plain text to email, Keep, Drive, etc. (it appears once there's
+   **Export log** (in the ⋮ menu) sends the log as plain text to email, Keep, Drive, etc. (it appears once there's
    something in the log).
 
 A copied link is offered once: after **Cancel** it doesn't come back, even after a rotation or a
@@ -90,6 +90,11 @@ This app is signed with `~/.android/debug.keystore` on this Mac, so:
 - Before any uninstall, use **Export log** to save a copy.
 - `adb install -r` keeps the log as long as the key matches.
 
+## Font
+
+Headings use [Fraunces](https://github.com/undercasetype/Fraunces), under the SIL Open Font License
+([`licenses/Fraunces-OFL.txt`](licenses/Fraunces-OFL.txt)).
+
 ## Docs
 
 - [`docs/requirements.md`](docs/requirements.md): user stories, requirements and decisions.
@@ -101,6 +106,8 @@ This app is signed with `~/.android/debug.keystore` on this Mac, so:
 - `LinkCheck.kt`: pulls the URL out of shared text, flags owner-only Google Photos links, compares links to the same page, and sizes a link for a tag (pure Kotlin, unit tested).
 - `ClipboardGate.kt`: decides whether a copied link is offered (each clip once).
 - `TagWriter.kt`: writes one NDEF URI record and reads it back.
+- `TagArtView.kt`, `StickerView.kt`, `HeroDrawable.kt`: the drawn phone and sticker artwork.
+- `LinkKind.kt`: plain words for where a link goes.
 - `TagLog.kt`: the "which tag opens what" log, in SharedPreferences.
 - `MemorabiliaList.kt`: reads the memorabilia index from the Apps Script web app, explains failures, and keeps the queue of ticks waiting for the sheet.
 - `apps-script/`: the Google Apps Script (`Code.gs`, `appsscript.json`) that builds the record. `node apps-script/test.js` and `node apps-script/qa-test.js` check its logic against fake Google services.

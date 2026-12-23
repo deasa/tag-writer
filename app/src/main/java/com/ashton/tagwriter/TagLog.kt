@@ -45,7 +45,16 @@ class TagLog(context: Context) {
         }
     }
 
-    private companion object {
-        const val KEY = "entries"
+    /** One link and every tag it's on. [latest] is the newest; [label] is the newest one that isn't blank. */
+    data class Written(val label: String, val latest: Entry, val count: Int)
+
+    companion object {
+        private const val KEY = "entries"
+
+        /** Entries for the same page together, in the order each was last written. */
+        fun group(entries: List<Entry>): List<Written> =
+            entries.groupBy { LinkCheck.normalise(it.url) }.values.map { same ->
+                Written(same.firstOrNull { it.label.isNotBlank() }?.label.orEmpty(), same.first(), same.size)
+            }
     }
 }

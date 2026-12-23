@@ -9,7 +9,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.nfc.NfcAdapter
@@ -20,11 +19,17 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.ashton.tagwriter.MemorabiliaList.Pending
 import com.ashton.tagwriter.MemorabiliaList.PendingUrl
@@ -61,8 +66,20 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     private lateinit var primaryButton: Button
     private lateinit var secondaryButton: Button
     private lateinit var logList: LinearLayout
-    private lateinit var logEmpty: TextView
-    private lateinit var exportButton: Button
+    private lateinit var home: View
+    private lateinit var focus: View
+    private lateinit var art: TagArtView
+    private lateinit var focusTitle: TextView
+    private lateinit var focusBody: TextView
+    private lateinit var focusNote: TextView
+    private lateinit var heroTitle: TextView
+    private lateinit var heroBody: TextView
+    private lateinit var heroProgress: ProgressBar
+    private lateinit var pasteButton: Button
+    private lateinit var showAllButton: Button
+    private var showAllTags = false
+    private var antennaNearCamera = false
+    private var showAddress = false
 
     /** What the idle screen says instead of its usual prompt (e.g. "Connected…" or an error), until the next action. */
     private data class Banner(val tone: Tone, val title: String, val body: String)
@@ -112,9 +129,30 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         primaryButton = findViewById(R.id.primaryButton)
         secondaryButton = findViewById(R.id.secondaryButton)
         logList = findViewById(R.id.logList)
-        logEmpty = findViewById(R.id.logEmpty)
-        exportButton = findViewById(R.id.exportButton)
-        exportButton.setOnClickListener { exportLog() }
+        home = findViewById(R.id.scroll)
+        focus = findViewById(R.id.focus)
+        art = findViewById(R.id.art)
+        focusTitle = findViewById(R.id.focusTitle)
+        focusBody = findViewById(R.id.focusBody)
+        focusNote = findViewById(R.id.focusNote)
+        heroTitle = findViewById(R.id.heroTitle)
+        heroBody = findViewById(R.id.heroBody)
+        heroProgress = findViewById(R.id.heroProgress)
+        pasteButton = findViewById(R.id.pasteButton)
+        showAllButton = findViewById(R.id.showAllButton)
+        findViewById<View>(R.id.hero).background = HeroDrawable(this)
+        pasteButton.setOnClickListener { pasteFromClipboard() }
+        showAllButton.setOnClickListener {
+            showAllTags = true
+            renderLog()
+        }
+        findViewById<View>(R.id.closeButton).setOnClickListener { reset() }
+        findViewById<View>(R.id.moreButton).setOnClickListener { showMenu(it) }
+        linkText.setOnClickListener {
+            showAddress = !showAddress
+            renderAddress()
+        }
+        placeAntenna()
 
         listStore = MemorabiliaList.Store(this)
         listSnapshot = listStore.cached
@@ -124,8 +162,10 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         itemList = findViewById(R.id.itemList)
         addItemButton = findViewById(R.id.addItemButton)
         addItemButton.setOnClickListener { openForm() }
-        findViewById<Button>(R.id.refreshButton).setOnClickListener { refreshList() }
-        findViewById<Button>(R.id.disconnectButton).setOnClickListener { confirmDisconnect() }
+        findViewById<View>(R.id.refreshButton).setOnClickListener {
+            it.animate().rotationBy(360f).setDuration(600).start()
+            refreshList()
+        }
 
         if (savedInstanceState != null) {
             url = savedInstanceState.getString(STATE_URL)
@@ -188,6 +228,13 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         if (isTopResumedActivity) updateReaderMode()
+    }
+
+    /** The writing screen looks like its own page, so Back leaves it rather than the app. */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        @Suppress("DEPRECATION")
+        if (url != null) reset() else super.onBackPressed()
     }
 
     override fun onPause() {
@@ -411,7 +458,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         runOnUiThread {
             label = labelInput.text.toString().trim()
             itemId = armedItemId
-            showStatus(Tone.NEUTRAL, "Writing…", "Keep holding the tag still.")
+            showStatus(Tone.NEUTRAL, "Writing…", "Keep holding the tag still.", TagArtView.State.WORKING)
         }
 
         val outcome = try {
@@ -453,43 +500,30 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     private fun render() {
         val adapter = nfc
-        linkText.visibility = if (url != null) View.VISIBLE else View.GONE
-        linkText.text = url.orEmpty()
-        labelInput.visibility = if (url != null) View.VISIBLE else View.GONE
-        secondaryButton.visibility = View.GONE
+        val link = url
+        val entering = link != null && focus.visibility != View.VISIBLE
+        focus.visibility = if (link != null) View.VISIBLE else View.GONE
+        home.visibility = if (link == null) View.VISIBLE else View.GONE
+        if (entering) {
+            focus.scrollTo(0, 0)
+            focus.alpha = 0f
+            focus.animate().alpha(1f).setDuration(180).start()
+        }
+        if (link == null) {
+            focus.windowToken?.let {
+                (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(it, 0)
+            }
+            renderHome()
+            return
+        }
 
+        if (entering) showAddress = false
+        renderAddress()
+        focusNote.visibility = View.GONE
+        secondaryButton.visibility = View.GONE
         when {
             adapter == null -> {
-                val banner = idleBanner.takeIf { mode == Mode.IDLE }
-                if (banner != null) showStatus(banner.tone, banner.title, banner.body)
-                else showStatus(Tone.ERROR, "No NFC on this phone", "This phone can't write NFC tags.")
-                primaryButton.visibility = View.GONE
-                if (url != null) setSecondary("Cancel") { reset() }
-            }
-
-            mode == Mode.ARMED && !adapter.isEnabled -> {
-                showStatus(Tone.ERROR, "NFC is turned off", "Turn on NFC, then come back here.")
-                setPrimary("Open NFC settings") { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
-                setSecondary("Cancel") { reset() }
-            }
-
-            mode == Mode.ARMED -> {
-                val link = url.orEmpty()
-                val ownerOnly = (LinkCheck.check(link) as? LinkCheck.Result.Link)?.ownerOnly == true
-                val bytes = LinkCheck.ndefBytes(link)
-                showStatus(
-                    Tone.READY,
-                    "Hold a tag to the back of the phone",
-                    "It writes as soon as the tag touches." +
-                        (if (ownerOnly) {
-                            "\n\nHeads up: this looks like your own view of a Google Photos album, which " +
-                                "others can't open. For a link anyone can use, open the album → Share → Create link."
-                        } else "") +
-                        (if (bytes > LinkCheck.NTAG215_BYTES) {
-                            "\n\nThis link is $bytes bytes, more than an NTAG215 sticker holds (about " +
-                                "${LinkCheck.NTAG215_BYTES}). Use an NTAG216, or a shorter share link."
-                        } else "")
-                )
+                showStatus(Tone.ERROR, "No NFC on this phone", "This phone can't write NFC tags.")
                 primaryButton.visibility = View.GONE
                 setSecondary("Cancel") { reset() }
             }
@@ -498,35 +532,134 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 val label = labelInput.text.toString().trim()
                 showStatus(
                     Tone.SUCCESS,
-                    "✓ Written" + if (label.isNotEmpty()) ": $label" else "",
-                    "Checked by reading it back. Tap the tag with any phone to try it."
+                    "Written" + if (label.isNotEmpty()) ": $label" else "",
+                    "Checked by reading it back. Stick it on, then tap it with any phone."
                 )
-                setPrimary("Write another with this link") {
+                setPrimary("Done") { reset() }
+                setSecondary("Write another with this link") {
                     mode = Mode.ARMED
                     updateReaderMode()
                     render()
                 }
-                setSecondary("Done") { reset() }
+            }
+
+            !adapter.isEnabled -> {
+                showStatus(Tone.ERROR, "NFC is turned off", "Turn on NFC, then come back here.")
+                setPrimary("Open NFC settings") { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
+                setSecondary("Cancel") { reset() }
             }
 
             else -> {
-                val banner = idleBanner
-                if (banner != null) {
-                    showStatus(banner.tone, banner.title, banner.body)
-                } else {
-                    showStatus(
-                        Tone.NEUTRAL,
-                        "Share a link to Tag Writer",
-                        if (listStore.url != null) {
-                            "Tap an item under Needs a tag.\nOr share or copy any link."
-                        } else {
-                            "In any app, tap Share → Tag Writer.\nOr copy a link and tap below."
-                        }
-                    )
+                showStatus(
+                    Tone.READY,
+                    "Hold a tag to the back of the phone",
+                    (if (antennaNearCamera) "Just below the camera works best. " else "") +
+                        "It writes as soon as the tag touches."
+                )
+                val ownerOnly = (LinkCheck.check(link) as? LinkCheck.Result.Link)?.ownerOnly == true
+                val bytes = LinkCheck.ndefBytes(link)
+                val notes = listOfNotNull(
+                    if (ownerOnly) {
+                        "Heads up: this Google Photos link probably won't open for other people. For one " +
+                            "that will, open the album → Share → Create link."
+                    } else null,
+                    if (bytes > LinkCheck.NTAG215_BYTES) {
+                        "This link is $bytes bytes, more than an NTAG215 sticker holds (about " +
+                            "${LinkCheck.NTAG215_BYTES}). Use an NTAG216, or a shorter share link."
+                    } else null,
+                )
+                if (notes.isNotEmpty()) {
+                    focusNote.visibility = View.VISIBLE
+                    focusNote.text = notes.joinToString("\n\n")
+                    focusNote.setTextColor(getColor(R.color.err_fg))
+                    focusNote.background = panel(R.color.err_bg)
                 }
-                setPrimary("Use copied link") { pasteFromClipboard() }
+                primaryButton.visibility = View.GONE
+                setSecondary("Cancel") { reset() }
             }
         }
+    }
+
+    /** Where the tag will go in plain words; tapping it shows the full address. */
+    private fun renderAddress() {
+        val link = url ?: return
+        linkText.text = "Opens: ${LinkKind.name(link)}  ·  " + if (showAddress) "Hide address\n$link" else "Show address"
+    }
+
+    private fun renderHome() {
+        val adapter = nfc
+        val banner = idleBanner
+        when {
+            banner != null -> showStatus(banner.tone, banner.title, banner.body)
+            adapter == null -> showStatus(Tone.ERROR, "No NFC on this phone", "This phone can't write NFC tags.")
+            !adapter.isEnabled -> showStatus(Tone.ERROR, "NFC is turned off", "Turn it on in Settings before writing a tag.")
+            else -> statusCard.visibility = View.GONE
+        }
+        renderHero()
+    }
+
+    /** The panel at the top: how far along the collection is, or how to start. */
+    private fun renderHero() {
+        val connected = listStore.url != null
+        val snap = shownSnapshot()
+        heroProgress.visibility = View.GONE
+        pasteButton.setBackgroundResource(if (connected) R.drawable.btn_text else R.drawable.btn_filled)
+        pasteButton.setTextColor(getColor(if (connected) R.color.brand_text else R.color.on_brand))
+        if (!connected) {
+            heroTitle.text = "Put a link on a sticker"
+            heroBody.text = "In any app, tap Share → Tag Writer.\nOr copy a link and tap below."
+            return
+        }
+        if (snap == null) {
+            heroTitle.text = if (listError != null && !listLoading) "Can't reach the collection" else "Opening the collection…"
+            heroBody.text = "You can still share or copy any link."
+            return
+        }
+        val total = snap.items.size
+        val todo = snap.needsTag.size
+        when {
+            total == 0 -> {
+                heroTitle.text = "The collection starts here"
+                heroBody.text = "Add the first keepsake and it shows up below."
+            }
+            todo == 0 -> {
+                heroTitle.text = "Every keepsake has its tag"
+                heroBody.text = "$total of $total done"
+            }
+            else -> {
+                heroTitle.text = if (todo == 1) "1 keepsake needs a tag" else "$todo keepsakes need a tag"
+                heroBody.text = "${total - todo} of $total done"
+            }
+        }
+        if (total > 0) {
+            heroProgress.visibility = View.VISIBLE
+            heroProgress.max = total * 100
+            heroProgress.setProgress((total - todo) * 100, true)
+        }
+    }
+
+    private fun showMenu(anchor: View) {
+        PopupMenu(this, anchor, Gravity.END).apply {
+            val entries = log.entries()
+            if (listStore.url != null) menu.add("Refresh").setOnMenuItemClickListener { refreshList(); true }
+            // Nothing to export yet.
+            if (entries.isNotEmpty()) menu.add("Export log").setOnMenuItemClickListener { exportLog(); true }
+            if (listStore.url != null) menu.add("Disconnect").setOnMenuItemClickListener { confirmDisconnect(); true }
+            menu.add("Version ${packageManager.getPackageInfo(packageName, 0).versionName}").isEnabled = false
+            show()
+        }
+    }
+
+    /** Android 14+ says where the antenna is, so the picture can show the right spot for this phone. */
+    private fun placeAntenna() {
+        if (Build.VERSION.SDK_INT < 34) return
+        val info = runCatching { nfc?.nfcAntennaInfo }.getOrNull() ?: return
+        val antenna = info.availableNfcAntennas.firstOrNull() ?: return
+        if (info.deviceWidth <= 0 || info.deviceHeight <= 0) return
+        // Measured from the top left facing the screen; the picture shows the back, so x is mirrored.
+        art.antennaX = 1f - antenna.locationX.toFloat() / info.deviceWidth
+        art.antennaY = antenna.locationY.toFloat() / info.deviceHeight
+        antennaNearCamera = art.antennaY < 0.3f
     }
 
     private fun reset() {
@@ -548,50 +681,68 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         secondaryButton.setOnClickListener { onClick() }
     }
 
-    private fun showStatus(tone: Tone, title: String, body: String) {
+    private fun panel(color: Int) = GradientDrawable().apply {
+        cornerRadius = 20 * resources.displayMetrics.density
+        setColor(getColor(color))
+    }
+
+    /** Says what's going on: on the writing screen if it's open, otherwise in a card on the home screen. */
+    private fun showStatus(tone: Tone, title: String, body: String, picture: TagArtView.State? = null) {
+        if (url != null) {
+            focusTitle.text = title
+            focusBody.text = body
+            focusTitle.setTextColor(getColor(if (tone == Tone.ERROR) R.color.err_fg else R.color.text_primary))
+            art.state = picture ?: when (tone) {
+                Tone.SUCCESS -> TagArtView.State.SUCCESS
+                Tone.ERROR -> TagArtView.State.ERROR
+                else -> TagArtView.State.READY
+            }
+            return
+        }
         val (bg, fg) = when (tone) {
-            Tone.NEUTRAL -> 0xFFF1F3F4.toInt() to 0xFF202124.toInt()
-            Tone.READY -> 0xFFE8F0FE.toInt() to 0xFF174EA6.toInt()
-            Tone.SUCCESS -> 0xFFE6F4EA.toInt() to 0xFF137333.toInt()
-            Tone.ERROR -> 0xFFFCE8E6.toInt() to 0xFFA50E0E.toInt()
+            Tone.NEUTRAL, Tone.READY -> R.color.note_bg to R.color.note_fg
+            Tone.SUCCESS -> R.color.ok_bg to R.color.ok_fg
+            Tone.ERROR -> R.color.err_bg to R.color.err_fg
         }
-        statusCard.background = GradientDrawable().apply {
-            cornerRadius = 24 * resources.displayMetrics.density
-            setColor(bg)
-        }
-        statusTitle.setTextColor(fg)
-        statusBody.setTextColor(fg)
+        statusCard.visibility = View.VISIBLE
+        statusCard.background = panel(bg)
+        statusTitle.setTextColor(getColor(fg))
+        statusBody.setTextColor(getColor(fg))
         statusTitle.text = title
         statusBody.text = body
     }
 
+    private fun addRow(parent: ViewGroup, title: String, detail: String, filled: Boolean, icon: Int, onClick: () -> Unit) {
+        val row = layoutInflater.inflate(R.layout.row, parent, false)
+        row.findViewById<StickerView>(R.id.rowSticker).filled = filled
+        row.findViewById<TextView>(R.id.rowTitle).text = title
+        row.findViewById<TextView>(R.id.rowDetail).text = detail
+        row.findViewById<ImageView>(R.id.rowIcon).setImageResource(icon)
+        row.setOnClickListener { onClick() }
+        parent.addView(row)
+    }
+
     private fun renderLog() {
-        val entries = log.entries()
-        logList.removeAllViews()
-        logEmpty.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.logHint).visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
-        // Nothing to export yet.
-        exportButton.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
+        val written = TagLog.group(log.entries())
+        findViewById<TextView>(R.id.logHint).text =
+            if (written.isEmpty()) "No tags written yet." else "Tap one to write it onto another tag."
+        val shown = if (showAllTags) written else written.take(LOG_PREVIEW)
+        showAllButton.visibility = if (shown.size < written.size) View.VISIBLE else View.GONE
+        showAllButton.text = "Show all ${written.size}"
         val fmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-        val pad = (12 * resources.displayMetrics.density).toInt()
-        entries.forEach { e ->
-            val row = TextView(this).apply {
-                val ripple = android.util.TypedValue()
-                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
-                setBackgroundResource(ripple.resourceId)
-                text = "${e.label.ifBlank { "(no label)" }}  ·  ${fmt.format(Date(e.writtenAt))}\n${e.url}"
-                textSize = 14f
-                setTextColor(Color.parseColor("#3C4043"))
-                setPadding(0, pad, 0, pad)
-                // Tap an old entry to write the same link onto another tag.
-                setOnClickListener {
-                    labelInput.setText(e.label)
-                    accept(e.url, Source.LOG)
-                    // Not plain findViewById: inside apply{} that would search this row, not the screen.
-                    this@MainActivity.findViewById<View>(R.id.scroll).scrollTo(0, 0)
-                }
+        logList.removeAllViews()
+        shown.forEach { w ->
+            val kind = LinkKind.name(w.latest.url)
+            val detail = listOfNotNull(
+                kind.takeIf { w.label.isNotBlank() },
+                fmt.format(Date(w.latest.writtenAt)),
+                "${w.count} tags".takeIf { w.count > 1 },
+            ).joinToString("  ·  ")
+            // Tap an old entry to write the same link onto another tag.
+            addRow(logList, w.label.ifBlank { kind }, detail, filled = true, icon = R.drawable.ic_again) {
+                labelInput.setText(w.label)
+                accept(w.latest.url, Source.LOG)
             }
-            logList.addView(row)
         }
     }
 
@@ -759,6 +910,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     private fun renderList() {
         val connected = listStore.url != null
         listSection.visibility = if (connected) View.VISIBLE else View.GONE
+        renderHero()
         if (!connected) return
         val snap = shownSnapshot()
         val todo = snap?.needsTag.orEmpty()
@@ -766,12 +918,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         var status = when {
             snap == null && listLoading -> if (error != null) "Trying again…" else "Loading…"
             snap == null -> error ?: "Loading…"
-            todo.isEmpty() -> "Every item has a tag. New items from the form show up here."
-            else -> "${todo.size} to go. Tap one, then hold a tag to the phone."
+            todo.isEmpty() -> "New items from the form show up here."
+            else -> "Tap one, then hold a tag to the phone."
         }
         if (snap != null) {
-            if (listLoading) status += "  Refreshing…"
-            else if (error != null) status += "\n$error"
+            if (error != null) status += "\n$error"
         }
         val unsent = (pending.ids - sentOk).size
         if (syncFailed && unsent > 0) {
@@ -782,24 +933,12 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         addItemButton.visibility = if (snap?.formUrl != null) View.VISIBLE else View.GONE
 
         itemList.removeAllViews()
-        val pad = (12 * resources.displayMetrics.density).toInt()
         todo.forEach { item ->
-            val row = TextView(this).apply {
-                val ripple = android.util.TypedValue()
-                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
-                setBackgroundResource(ripple.resourceId)
-                val title = item.name.ifBlank { "(no name)" } + if (item.whenText.isNotBlank()) "  ·  ${item.whenText}" else ""
-                text = "$title\n${item.link}"
-                textSize = 16f
-                setTextColor(Color.parseColor("#202124"))
-                setPadding(0, pad, 0, pad)
-                setOnClickListener {
-                    labelInput.setText(item.name)
-                    accept(item.link, Source.ITEM, item)
-                    this@MainActivity.findViewById<View>(R.id.scroll).scrollTo(0, 0)
-                }
+            val detail = listOf(item.whenText, LinkKind.name(item.link)).filter { it.isNotBlank() }.joinToString("  ·  ")
+            addRow(itemList, item.name.ifBlank { "(no name)" }, detail, filled = false, icon = R.drawable.ic_chevron) {
+                labelInput.setText(item.name)
+                accept(item.link, Source.ITEM, item)
             }
-            itemList.addView(row)
         }
     }
 
@@ -867,6 +1006,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     }
 
     private companion object {
+        const val LOG_PREVIEW = 4
         const val STATE_URL = "url"
         const val STATE_MODE = "mode"
         const val STATE_ITEM = "item"
